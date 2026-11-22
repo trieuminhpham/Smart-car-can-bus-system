@@ -2,6 +2,10 @@
 #include "sdk_project_config.h"
 #include "hal_motor_l298n.h"
 #include "node2_can_if.h"
+#include "test_ptmcan.h"
+
+/* Đặt = 1 để chạy bài test driver độc lập, = 0 để chạy chương trình điều khiển xe */
+#define RUN_DRIVER_TEST_ONLY    1
 
 #define FAILSAFE_TIMEOUT_MS     (500U)
 #define HEARTBEAT_PERIOD_MS     (200U)
@@ -13,6 +17,10 @@ int main(void)
     CLOCK_SYS_UpdateConfiguration(0U, CLOCK_MANAGER_POLICY_AGREEMENT);
     PINS_DRV_Init(NUM_OF_CONFIGURED_PINS0, g_pin_mux_InitConfigArr0);
 
+#if (RUN_DRIVER_TEST_ONLY == 1)
+    /* Chạy bộ kiểm thử độc lập cho ptmcan_driver (Loopback, không cần động cơ hay các Node khác) */
+    Test_PTMCAN_RunAll();
+#else
     HAL_Motor_Init();
 
     if (!Node2_CAN_Init())
@@ -49,4 +57,5 @@ int main(void)
         Node2_CAN_CheckAndRecoverBus();
         OSIF_TimeDelay(5U);
     }
+#endif
 }

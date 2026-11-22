@@ -240,7 +240,7 @@ status_t PTMCAN_Init(uint8_t instance, const ptmcan_user_config_t *config)
 
     // 8. Xoa sach vung nho Message Buffers RAM (128 words tuong duong 32 MBs)
     uint32_t ram_word_count = (uint32_t)g_canMaxMb[instance] * 4U;
-    for (uint8_t i = 0U; i < ram_word_count; i++)
+    for (uint32_t i = 0U; i < ram_word_count; i++)
     {
         base->RAMn[i] = 0U;
     }
@@ -351,8 +351,8 @@ status_t PTMCAN_ConfigRxMB(uint8_t instance, uint8_t mb_idx, uint32_t msg_id)
 status_t PTMCAN_ConfigTxMB(uint8_t instance, uint8_t mb_idx)
 {
     status_t st = ptmcan_check_mb(instance, mb_idx);
-    if (st != STATUS_SUCCESS) return st;    
-    
+    if (st != STATUS_SUCCESS) return st;
+
     CAN_Type *base = g_canBase[instance];
     volatile uint32_t *mb = &base->RAMn[mb_idx * 4U];
 
@@ -415,6 +415,9 @@ status_t PTMCAN_Transmit(uint8_t instance, uint8_t mb_idx, const ptmcan_msgbuff_
         return STATUS_ERROR;        // Khong phai MB truyen (chua ConfigTxMB hoac dang la MB Rx)
     }
 
+    // 0. Bat buoc xoa IFLAG1 TRUOC khi ghi MB de mo khoa phan cung khi MCR[AEN] = 1
+    base->IFLAG1 = (1UL << mb_idx);
+
     // 1. Dat CODE = INACTIVE truoc khi cap nhat noi dung
     mb[0] = (CAN_MB_CODE_TX_INACTIVE << 24U);
 
@@ -442,7 +445,6 @@ status_t PTMCAN_Transmit(uint8_t instance, uint8_t mb_idx, const ptmcan_msgbuff_
     mb[2] = data_w0;
     mb[3] = data_w1;
 
-    base->IFLAG1 = (1UL << mb_idx);
     // 4. Kich hoat truyen: CODE = TX_DATA (0xC), DLC, IDE = 0, RTR = 0
     mb[0] = (CAN_MB_CODE_TX_DATA << 24U) | ((uint32_t)tx_msg->data_len << 16U);
 
@@ -516,7 +518,7 @@ status_t PTMCAN_Receive(uint8_t instance, uint8_t mb_idx, ptmcan_msgbuff_t *rx_m
 
     // 5. Xoa co ngat IFLAG1 (Ghi 1 de xoa - W1C)
     base->IFLAG1 = (1UL << mb_idx);
-    
+
     // 6. Doc thanh ghi timer de unlock MB
     (void)base->TIMER;
 
@@ -543,7 +545,7 @@ bool PTMCAN_IsMBBusy(uint8_t instance, uint8_t mb_idx)
 status_t PTMCAN_AbortTx(uint8_t instance, uint8_t mb_idx)
 {
     status_t st = ptmcan_check_mb(instance, mb_idx);
-    if (st != STATUS_SUCCESS) return st;    
+    if (st != STATUS_SUCCESS) return st;
 
     CAN_Type *base = g_canBase[instance];
     volatile uint32_t *mb = &base->RAMn[mb_idx * 4U];
@@ -560,7 +562,7 @@ status_t PTMCAN_AbortTx(uint8_t instance, uint8_t mb_idx)
 
     base->IFLAG1 = (1UL << mb_idx);
     mb[0] = (CAN_MB_CODE_TX_ABORT << 24U);
-    
+
     // Cho phan cung xac nhan
     uint32_t timeout = PTMCAN_TIMEOUT_LOOPS;
     while ((base->IFLAG1 & (1UL << mb_idx)) == 0U)
