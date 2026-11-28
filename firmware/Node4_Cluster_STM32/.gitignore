@@ -1,0 +1,4 @@
+build/
+tests/run_tests
+tests/run_tests.exe
+tests/*.pdb
