@@ -59,6 +59,7 @@ static bool              s_offline_event;
 static uint32_t          s_boot_ms;
 static bool              s_status_led;
 static bool              s_can_started;
+static uint32_t          s_crash_ms;          /* Thoi diem phat hien va cham gan nhat */
 static uint32_t          t_can_retry;
 
 /* Moc thoi gian cac tac vu dinh ky */
@@ -112,6 +113,7 @@ static void on_crash_detected(uint32_t now)
     s_vs.crash_peak_g  = s_crash.peak_g;
     send_crash_frame(CAN_CRASH_MAGIC_FLAG);  /* Gui truoc moi viec khac */
     t_crash_rep = now;
+    s_crash_ms  = now;
 }
 
 static void clear_crash(void)
@@ -269,9 +271,11 @@ static void can_rx_service(uint32_t now)
     for (uint8_t i = 0U; (i < RX_FRAMES_PER_LOOP) && bxcan_if_receive(&f); i++)
     {
         uint8_t evt = vehicle_state_on_frame(&s_vs, &s_hb, &f, now);
-        if ((evt & VS_EVT_MODE_CMD) != 0U)
+        /* Nguoi dung chon lai mode tren Web sau va cham -> mo khoa (DE XUAT).
+         * Bo qua 0x120 den qua som: do la ban gui lap cua lan doi mode truoc va cham. */
+        if (((evt & VS_EVT_MODE_CMD) != 0U) &&
+            ((uint32_t)(now - s_crash_ms) >= CFG_CRASH_CLEAR_GUARD_MS))
         {
-            /* Nguoi dung chon lai mode tren Web sau va cham -> mo khoa (DE XUAT) */
             clear_crash();
         }
     }

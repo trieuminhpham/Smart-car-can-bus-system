@@ -58,6 +58,9 @@
  *===========================================================*/
 #define CFG_CRASH_THRESHOLD_G         (-2.5f) /* a_x < -2.5 g -> va cham */
 #define CFG_CRASH_CONFIRM_SAMPLES     1U      /* So mau lien tiep vuot nguong (200 Hz -> 1 mau = 5 ms) */
+/* Chi go trang thai va cham khi 0x120 den SAU moc nay. Node 1 gui lap 0x120 them 2 lan
+ * (cach 50 ms) -> ban lap cua lan doi mode ngay truoc va cham khong duoc go nham. */
+#define CFG_CRASH_CLEAR_GUARD_MS      1000U
 
 /*===========================================================
  * 4. DO PIN (Cau chia ap 10k / 2.2k vao PA0)
