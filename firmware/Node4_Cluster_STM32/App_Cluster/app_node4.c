@@ -360,6 +360,9 @@ static void can_tx_service(uint32_t now)
  *===========================================================*/
 static void battery_service(uint32_t now)
 {
+#if (CFG_BATT_ENABLE == 0)
+    (void)now;                              /* Khong dung pin: khong do, khong gui 0x350 */
+#else
     if (!due(&t_batt_sample, CFG_BATT_SAMPLE_MS, now)) { return; }
 
     uint16_t raw = bcm_io_read_batt_adc(s_hw.hadc, (uint8_t)CFG_BATT_ADC_AVG);
@@ -370,6 +373,7 @@ static void battery_service(uint32_t now)
     s_vs.batt_v     = s_batt.v_filt;
     s_vs.batt_pct   = s_batt.percent;
     s_vs.batt_low   = s_batt.low;
+#endif
 }
 
 static void heartbeat_service(uint32_t now)
@@ -478,7 +482,11 @@ void App_Init(const app_hw_t *hw)
     }
 
     /* 2. ADC: hieu chinh noi bo truoc khi do */
-    (void)HAL_ADCEx_Calibration_Start(s_hw.hadc);
+    s_vs.batt_enabled = (CFG_BATT_ENABLE != 0);
+    if (s_vs.batt_enabled)
+    {
+        (void)HAL_ADCEx_Calibration_Start(s_hw.hadc);
+    }
 
     /* 3. I2C dung chung + LCD + IMU. Loi LCD / IMU KHONG chan cac chuc nang khac. */
     i2c_bus_init(s_hw.hi2c, s_hw.i2c_reinit);

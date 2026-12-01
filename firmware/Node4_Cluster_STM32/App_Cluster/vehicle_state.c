@@ -10,6 +10,7 @@ void vehicle_state_init(vehicle_state_t *vs)
 {
     memset(vs, 0, sizeof(*vs));
     vs->mode = (uint8_t)DRIVE_MODE_MANUAL;
+    vs->batt_enabled = true;
     for (uint8_t i = 0U; i < HB_NUM_NODES; i++)
     {
         vs->hb[i] = HB_UNKNOWN;

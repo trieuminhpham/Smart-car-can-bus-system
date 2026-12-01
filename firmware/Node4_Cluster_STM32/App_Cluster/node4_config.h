@@ -65,6 +65,10 @@
 /*===========================================================
  * 4. DO PIN (Cau chia ap 10k / 2.2k vao PA0)
  *===========================================================*/
+/* 0 = Xe khong dung pin / khong noi cau chia ap: tat do pin, khong gui 0x350,
+ *     khong canh bao pin yeu, LCD khong hien % pin. 1 = bat do pin qua PA0. */
+#define CFG_BATT_ENABLE               0
+
 #define CFG_BATT_R_TOP_OHM            10000.0f
 #define CFG_BATT_R_BOT_OHM            2200.0f
 #define CFG_BATT_VREF_V               3.3f    /* VDDA thuc te (do bang dong ho de chinh xac hon) */
@@ -96,6 +100,8 @@
 /* Loai LCD: 16 x 2 (LCD 1602 - dang dung tren bo test) hoac 20 x 4 (LCD 2004 - theo tai lieu) */
 #define CFG_LCD_COLS                  16U
 #define CFG_LCD_ROWS                  2U
+/* LCD 1602: 0 = dong 2 co dinh (goc doc + Yaw, de quan sat); vd 2000 = doi trang moi 2 s */
+#define CFG_LCD_PAGE_MS               0U
 
 #define CFG_LCD_ADDR_PRIMARY          0x27U
 #define CFG_LCD_ADDR_SECONDARY        0x3FU

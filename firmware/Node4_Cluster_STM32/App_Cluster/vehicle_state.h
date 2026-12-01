@@ -50,6 +50,7 @@ typedef struct {
     float        pitch_deg;
     float        yaw_deg;
     float        yaw_rate_dps;
+    bool         batt_enabled;   /* false = xe khong dung pin (CFG_BATT_ENABLE = 0) */
     bool         batt_valid;
     float        batt_v;
     uint8_t      batt_pct;
