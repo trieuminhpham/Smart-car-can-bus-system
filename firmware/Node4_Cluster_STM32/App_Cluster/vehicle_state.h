@@ -11,7 +11,8 @@
 #include "can_codec_ext.h"
 #include "heartbeat_monitor.h"
 
-#define VS_ODO_STALE_MS     500U    /* 0x200 cu hon muc nay -> hien "--" */
+#define VS_ODO_STALE_MS     150U    /* ICD v2.1: 0x200 > 150 ms -> stale */
+#define VS_ECU_STALE_MS     300U    /* ICD v2.1: 0x210 > 300 ms -> khong biet trang thai ECU */
 
 typedef enum {
     VS_CAN_OK = 0,
@@ -36,6 +37,9 @@ typedef struct {
     int16_t      speed_cms;
     uint16_t     odo_cm;
     uint32_t     odo_rx_ms;
+    bool         ecu_valid;      /* Da nhan 0x210 ECU_STATUS */
+    can_msg_ecu_status_t ecu;
+    uint32_t     ecu_rx_ms;
 
     /* ----- Tu Node 3 (ADAS) ----- */
     bool         aeb_active;
@@ -50,11 +54,6 @@ typedef struct {
     float        pitch_deg;
     float        yaw_deg;
     float        yaw_rate_dps;
-    bool         batt_enabled;   /* false = xe khong dung pin (CFG_BATT_ENABLE = 0) */
-    bool         batt_valid;
-    float        batt_v;
-    uint8_t      batt_pct;
-    bool         batt_low;
     bool         crash_latched;
     float        crash_peak_g;
     bool         lcd_ok;
@@ -66,7 +65,7 @@ typedef struct {
 
 /* Su kien tra ve tu vehicle_state_on_frame() */
 #define VS_EVT_NONE             0x00U
-#define VS_EVT_MODE_CMD         0x01U   /* Nhan 0x120 -> nguoi dung chon lai mode (xoa trang thai va cham) */
+#define VS_EVT_MODE_CMD         0x01U   /* Nhan 0x120 (chi thong tin; ICD v2.1: KHONG go latch va cham) */
 #define VS_EVT_AEB_CHANGED      0x02U
 #define VS_EVT_HEARTBEAT        0x04U
 #define VS_EVT_UNHANDLED        0x80U
@@ -79,5 +78,9 @@ uint8_t vehicle_state_on_frame(vehicle_state_t *vs, hb_monitor_t *hb,
 
 bool    vehicle_state_manual_fresh(const vehicle_state_t *vs, uint32_t now_ms);
 bool    vehicle_state_odo_fresh(const vehicle_state_t *vs, uint32_t now_ms);
+bool    vehicle_state_ecu_fresh(const vehicle_state_t *vs, uint32_t now_ms);
+
+/** Toc do / quang duong chi hop le khi 0x200 + 0x210 moi va ECU bao encoder valid (ICD v2.1) */
+bool    vehicle_state_speed_valid(const vehicle_state_t *vs, uint32_t now_ms);
 
 #endif /* VEHICLE_STATE_H */

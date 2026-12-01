@@ -5,14 +5,14 @@
  *  Thu tu uu tien trong moi vong lap:
  *    1. Lay ban tin CAN tu vong dem (ngat da nhan san)
  *    2. Doc IMU khi co du lieu moi -> phat hien va cham -> gui 0x020 NGAY
- *    3. Cac tac vu dinh ky: 0x300 / 0x310 / 0x350 / 0x703, do pin, heartbeat, den/coi
+ *    3. Cac tac vu dinh ky: 0x300 / 0x310 / 0x703 (ICD v2.1, little-endian), heartbeat, den/coi
  *    4. LCD (cham nhat, chia nho tung 4 ky tu de khong chiem bus I2C cua MPU)
  */
 #include "app_node4.h"
 #include "node4_config.h"
 #include "can_messages.h"       /* firmware/Common - hop dong du lieu chung ca nhom */
 #include "can_codec.h"          /* firmware/Common */
-#include "can_codec_ext.h"      /* Bo sung cac ban tin Common chua co */
+#include "can_codec_ext.h"      /* Dong goi theo ICD v2.1 (little-endian) */
 #include "bxcan_if.h"
 #include "dwt_time.h"
 #include "bcm_io.h"
@@ -20,7 +20,6 @@
 #include "mpu6050_imu.h"
 #include "imu_filter.h"
 #include "crash_detect.h"
-#include "battery.h"
 #include "heartbeat_monitor.h"
 #include "bcm_lights.h"
 #include "lcd2004_dash.h"
@@ -42,7 +41,6 @@ static vehicle_state_t s_vs;
 static hb_monitor_t    s_hb;
 static imu_filter_t    s_imu;
 static crash_detect_t  s_crash;
-static battery_t       s_batt;
 static bcm_t           s_bcm;
 static cluster_lines_t s_lines;
 
@@ -59,11 +57,10 @@ static bool              s_offline_event;
 static uint32_t          s_boot_ms;
 static bool              s_status_led;
 static bool              s_can_started;
-static uint32_t          s_crash_ms;          /* Thoi diem phat hien va cham gan nhat */
 static uint32_t          t_can_retry;
 
 /* Moc thoi gian cac tac vu dinh ky */
-static uint32_t t_incline, t_yaw, t_batt_tx, t_batt_sample, t_hb_tx, t_crash_rep;
+static uint32_t t_incline, t_yaw, t_hb_tx, t_crash_rep;
 static uint32_t t_lcd_render, t_lcd_task, t_lcd_retry, t_bcm, t_hb_tick, t_imu_retry;
 static uint32_t t_can_state, t_led;
 
@@ -79,10 +76,13 @@ static bool due(uint32_t *last, uint32_t period_ms, uint32_t now)
     return true;
 }
 
-/* Theo Common: 0x00 = OK, 0x01 = loi ngoai vi (IMU hoac LCD khong hoat dong) */
+/* ICD v2.1 0x703: 0x01 = loi IMU, 0x02 = loi noi bo Node 4 (LCD, CAN), 0x00 = khoe.
+ * Khong phan chieu loi cua node khac vao heartbeat cua minh. */
 static uint8_t heartbeat_status(void)
 {
-    return (s_vs.imu_ok && s_vs.lcd_ok) ? (uint8_t)NODE_STATUS_OK : (uint8_t)NODE_STATUS_PERIPH_ER;
+    if (!s_vs.imu_ok)                                              { return HB4_IMU_ERROR; }
+    if (!s_vs.lcd_ok || (s_vs.can_state == VS_CAN_BUS_OFF))       { return HB4_INTERNAL_ERROR; }
+    return HB4_OK;
 }
 
 static void frame_init(can_frame_t *f, uint32_t id, uint8_t dlc)
@@ -95,15 +95,13 @@ static void frame_init(can_frame_t *f, uint32_t id, uint8_t dlc)
 /*===========================================================
  * Va cham (CRASH 0x020)
  *===========================================================*/
-static void send_crash_frame(uint8_t flag)
+/* ICD v2.1: B0 = 0xAA, B1 = gia toc doc AM x10 (int8). Latch den khi reset Node 4,
+ * lap moi 50 ms khi dang latch, KHONG bao gio tu phat ban tin "het va cham". */
+static void send_crash_frame(void)
 {
-    can_msg_crash_t m = {
-        .crash_flag     = flag,
-        .peak_accel_01g = crash_detect_peak_0p1g(&s_crash),
-    };
     can_frame_t f;
     frame_init(&f, CAN_ID_CRASH_EVENT, CAN_DLC_CRASH_EVENT);
-    CAN_Pack_Crash(f.data, &m);
+    ICD_Pack_Crash(f.data, CAN_CRASH_MAGIC_FLAG, icd_crash_peak_x10(crash_detect_peak_0p1g(&s_crash)));
     (void)bxcan_if_send_urgent(&f);
 }
 
@@ -111,18 +109,8 @@ static void on_crash_detected(uint32_t now)
 {
     s_vs.crash_latched = true;
     s_vs.crash_peak_g  = s_crash.peak_g;
-    send_crash_frame(CAN_CRASH_MAGIC_FLAG);  /* Gui truoc moi viec khac */
+    send_crash_frame();                      /* Gui truoc moi viec khac */
     t_crash_rep = now;
-    s_crash_ms  = now;
-}
-
-static void clear_crash(void)
-{
-    if (!s_vs.crash_latched) { return; }
-    crash_detect_clear(&s_crash);
-    s_vs.crash_latched = false;
-    s_vs.crash_peak_g  = 0.0f;
-    send_crash_frame(CAN_CRASH_CLEAR_FLAG);  /* DE XUAT: bao Node 2 da het trang thai va cham */
 }
 
 /*===========================================================
@@ -270,14 +258,8 @@ static void can_rx_service(uint32_t now)
     can_frame_t f;
     for (uint8_t i = 0U; (i < RX_FRAMES_PER_LOOP) && bxcan_if_receive(&f); i++)
     {
-        uint8_t evt = vehicle_state_on_frame(&s_vs, &s_hb, &f, now);
-        /* Nguoi dung chon lai mode tren Web sau va cham -> mo khoa (DE XUAT).
-         * Bo qua 0x120 den qua som: do la ban gui lap cua lan doi mode truoc va cham. */
-        if (((evt & VS_EVT_MODE_CMD) != 0U) &&
-            ((uint32_t)(now - s_crash_ms) >= CFG_CRASH_CLEAR_GUARD_MS))
-        {
-            clear_crash();
-        }
+        /* ICD v2.1: latch va cham chi go khi reset Node 4, khong go theo 0x120 */
+        (void)vehicle_state_on_frame(&s_vs, &s_hb, &f, now);
     }
 }
 
@@ -289,35 +271,18 @@ static void can_tx_service(uint32_t now)
     can_frame_t f;
     bool imu_valid = s_vs.imu_ok && !s_vs.imu_calibrating;
 
-    if (due(&t_incline, CFG_PERIOD_INCLINE_MS, now) && imu_valid)
+    /* 0x300 / 0x310 phat deu 50 ms; IMU loi hoac dang hieu chinh -> 0x8000 (invalid) */
+    if (due(&t_incline, CFG_PERIOD_INCLINE_MS, now))
     {
-        can_msg_incline_t m = { .pitch_deg_x10 = can_float_to_i16_x10(s_vs.pitch_deg) };
         frame_init(&f, CAN_ID_INCLINE_DATA, CAN_DLC_INCLINE_DATA);
-        CAN_Pack_Incline(f.data, &m);               /* Common: big-endian */
+        ICD_Pack_Incline(f.data, imu_valid ? icd_pitch_x10(s_vs.pitch_deg) : ICD_I16_INVALID);
         (void)bxcan_if_send(&f);
     }
 
-#if CFG_SEND_YAW_MSG
-    if (due(&t_yaw, CFG_PERIOD_YAW_MS, now) && imu_valid)
+    if (due(&t_yaw, CFG_PERIOD_YAW_MS, now))
     {
-        can_msg_yaw_t m = {
-            .yaw_deg_x10      = can_float_to_i16_x10(s_vs.yaw_deg),
-            .yaw_rate_dps_x10 = can_float_to_i16_x10(s_vs.yaw_rate_dps),
-        };
         frame_init(&f, CAN_ID_YAW_DATA, CAN_DLC_YAW_DATA);
-        CAN_Pack_Yaw(f.data, &m);
-        (void)bxcan_if_send(&f);
-    }
-#endif
-
-    if (due(&t_batt_tx, CFG_PERIOD_BATTERY_MS, now) && s_vs.batt_valid)
-    {
-        can_msg_battery_t m = {
-            .voltage_01v = battery_voltage_x10(s_vs.batt_v),
-            .soc_pct     = s_vs.batt_pct,
-        };
-        frame_init(&f, CAN_ID_BATTERY_STATUS, CAN_DLC_BATTERY_STATUS);
-        CAN_Pack_Battery(f.data, &m);
+        ICD_Pack_Yaw(f.data, imu_valid ? icd_yaw_x10(s_vs.yaw_deg) : ICD_I16_INVALID);
         (void)bxcan_if_send(&f);
     }
 
@@ -330,7 +295,7 @@ static void can_tx_service(uint32_t now)
 
     if (s_vs.crash_latched && due(&t_crash_rep, CFG_PERIOD_CRASH_REPEAT_MS, now))
     {
-        send_crash_frame(CAN_CRASH_MAGIC_FLAG);
+        send_crash_frame();
     }
 
     /* CAN chua bat duoc luc khoi dong (vd transceiver chua co nguon) -> thu lai moi 1 s */
@@ -356,26 +321,8 @@ static void can_tx_service(uint32_t now)
 }
 
 /*===========================================================
- * Pin, heartbeat, den/coi, LCD
+ * Heartbeat, den/coi, LCD
  *===========================================================*/
-static void battery_service(uint32_t now)
-{
-#if (CFG_BATT_ENABLE == 0)
-    (void)now;                              /* Khong dung pin: khong do, khong gui 0x350 */
-#else
-    if (!due(&t_batt_sample, CFG_BATT_SAMPLE_MS, now)) { return; }
-
-    uint16_t raw = bcm_io_read_batt_adc(s_hw.hadc, (uint8_t)CFG_BATT_ADC_AVG);
-    if (raw == 0xFFFFU) { return; }
-
-    battery_update(&s_batt, battery_adc_to_volts(raw));
-    s_vs.batt_valid = true;
-    s_vs.batt_v     = s_batt.v_filt;
-    s_vs.batt_pct   = s_batt.percent;
-    s_vs.batt_low   = s_batt.low;
-#endif
-}
-
 static void heartbeat_service(uint32_t now)
 {
     if (!due(&t_hb_tick, HB_TICK_PERIOD_MS, now)) { return; }
@@ -395,7 +342,7 @@ static void bcm_service(uint32_t now)
     if (!due(&t_bcm, BCM_PERIOD_MS, now)) { return; }
 
     bool manual_fresh = vehicle_state_manual_fresh(&s_vs, now);
-    int16_t speed     = vehicle_state_odo_fresh(&s_vs, now) ? s_vs.speed_cms : 0;
+    int16_t speed     = vehicle_state_speed_valid(&s_vs, now) ? s_vs.speed_cms : 0;
 
     bcm_inputs_t in;
     in.crash              = s_vs.crash_latched;
@@ -403,7 +350,7 @@ static void bcm_service(uint32_t now)
     in.brake_request      = bcm_brake_request(s_vs.mode, manual_fresh, &s_vs.manual, speed);
     in.turn               = bcm_turn_request(s_vs.mode, manual_fresh, s_vs.manual.steer_pct,
                                              (s_vs.imu_ok && !s_vs.imu_calibrating) ? s_vs.yaw_rate_dps : 0.0f);
-    in.low_battery        = s_vs.batt_low;
+    in.low_battery        = false;          /* ICD v2.1: khong do pin */
     in.node_offline_event = s_offline_event;
     s_offline_event       = false;
 
@@ -470,7 +417,6 @@ void App_Init(const app_hw_t *hw)
     vehicle_state_init(&s_vs);
     hb_monitor_init(&s_hb, CFG_HB_TIMEOUT_MS, now);
     crash_detect_init(&s_crash, CFG_CRASH_THRESHOLD_G, (uint8_t)CFG_CRASH_CONFIRM_SAMPLES);
-    battery_init(&s_batt);
     bcm_init(&s_bcm);
     imu_filter_init(&s_imu);
 
@@ -481,12 +427,7 @@ void App_Init(const app_hw_t *hw)
         s_vs.can_state = VS_CAN_BUS_OFF;      /* Se thu lai moi 1 s trong can_tx_service() */
     }
 
-    /* 2. ADC: hieu chinh noi bo truoc khi do */
-    s_vs.batt_enabled = (CFG_BATT_ENABLE != 0);
-    if (s_vs.batt_enabled)
-    {
-        (void)HAL_ADCEx_Calibration_Start(s_hw.hadc);
-    }
+    /* 2. ICD v2.1: khong do pin -> khong dung ADC (PA0 du phong) */
 
     /* 3. I2C dung chung + LCD + IMU. Loi LCD / IMU KHONG chan cac chuc nang khac. */
     i2c_bus_init(s_hw.hi2c, s_hw.i2c_reinit);
@@ -508,7 +449,7 @@ void App_Init(const app_hw_t *hw)
     now = HAL_GetTick();
     imu_start(now);
 
-    t_incline = t_yaw = t_batt_tx = t_batt_sample = t_hb_tx = t_crash_rep = now;
+    t_incline = t_yaw = t_hb_tx = t_crash_rep = now;
     t_lcd_render = t_lcd_task = t_lcd_retry = t_bcm = t_hb_tick = t_imu_retry = now;
     t_can_state = t_led = t_can_retry = now;
 }
@@ -520,7 +461,6 @@ void App_Loop(void)
     can_rx_service(now);
     imu_service(now);
     can_tx_service(now);
-    battery_service(now);
     heartbeat_service(now);
     bcm_service(now);
     lcd_service(now);

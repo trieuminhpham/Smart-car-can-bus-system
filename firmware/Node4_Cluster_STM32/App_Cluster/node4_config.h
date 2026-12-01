@@ -12,20 +12,14 @@
  * 0 = Chay that tren bus. */
 #define CFG_CAN_LOOPBACK              0
 
-/* 1 = Gui ban tin DE XUAT 0x310 YAW_DATA (goc Yaw cho Mode 3 Map ao).
- * firmware/Common/can_messages.h chua co ban tin nay -> dinh nghia tam trong can_codec_ext.h,
- * can nhom chot de dua vao Common. */
-#define CFG_SEND_YAW_MSG              1
-
-/* Chu ky gui (ms) */
+/* Chu ky gui (ms) - theo ICD v2.1 (docs/can_network_architecture_v2_1.html) */
 #define CFG_PERIOD_INCLINE_MS         50U     /* 0x300 */
-#define CFG_PERIOD_YAW_MS             20U     /* 0x310 (de xuat) */
-#define CFG_PERIOD_BATTERY_MS         500U    /* 0x350 */
+#define CFG_PERIOD_YAW_MS             50U     /* 0x310 YAW_DATA (ICD v2.1) */
 #define CFG_PERIOD_HEARTBEAT_MS       200U    /* 0x703 */
-#define CFG_PERIOD_CRASH_REPEAT_MS    200U    /* Lap lai 0x020 khi dang khoa trang thai va cham */
+#define CFG_PERIOD_CRASH_REPEAT_MS    50U     /* ICD v2.1: lap 0x020 moi 50 ms khi dang latch */
 
 /*===========================================================
- * 2. IMU MPU-6050
+ * 2. IMU (MPU-6050 / MPU-6500 / MPU-9250 / MPU-9255)
  *===========================================================*/
 /* Anh xa truc cam bien -> truc xe (0 = X, 1 = Y, 2 = Z; dau +1 / -1).
  * Mac dinh: X cam bien chi ve DAU XE, Y chi sang TRAI, Z chi LEN TREN.
@@ -58,17 +52,12 @@
  *===========================================================*/
 #define CFG_CRASH_THRESHOLD_G         (-2.5f) /* a_x < -2.5 g -> va cham */
 #define CFG_CRASH_CONFIRM_SAMPLES     1U      /* So mau lien tiep vuot nguong (200 Hz -> 1 mau = 5 ms) */
-/* Chi go trang thai va cham khi 0x120 den SAU moc nay. Node 1 gui lap 0x120 them 2 lan
- * (cach 50 ms) -> ban lap cua lan doi mode ngay truoc va cham khong duoc go nham. */
-#define CFG_CRASH_CLEAR_GUARD_MS      1000U
+/* ICD v2.1: latch va cham den khi reset Node 4; khong go theo 0x120, khong phat "clear". */
 
 /*===========================================================
- * 4. DO PIN (Cau chia ap 10k / 2.2k vao PA0)
+ * 4. DO PIN - NGUNG DUNG theo ICD v2.1 (0x350 BATTERY_STATUS da bo, PA0 du phong).
+ *    Cac hang so duoi day chi con cho module battery.c (giu lai, co unit test).
  *===========================================================*/
-/* 0 = Xe khong dung pin / khong noi cau chia ap: tat do pin, khong gui 0x350,
- *     khong canh bao pin yeu, LCD khong hien % pin. 1 = bat do pin qua PA0. */
-#define CFG_BATT_ENABLE               0
-
 #define CFG_BATT_R_TOP_OHM            10000.0f
 #define CFG_BATT_R_BOT_OHM            2200.0f
 #define CFG_BATT_VREF_V               3.3f    /* VDDA thuc te (do bang dong ho de chinh xac hon) */
@@ -100,8 +89,6 @@
 /* Loai LCD: 16 x 2 (LCD 1602 - dang dung tren bo test) hoac 20 x 4 (LCD 2004 - theo tai lieu) */
 #define CFG_LCD_COLS                  16U
 #define CFG_LCD_ROWS                  2U
-/* LCD 1602: 0 = dong 2 co dinh (goc doc + Yaw, de quan sat); vd 2000 = doi trang moi 2 s */
-#define CFG_LCD_PAGE_MS               0U
 
 #define CFG_LCD_ADDR_PRIMARY          0x27U
 #define CFG_LCD_ADDR_SECONDARY        0x3FU

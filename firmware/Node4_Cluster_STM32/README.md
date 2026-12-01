@@ -1,58 +1,62 @@
 # Node 4 – Cluster / BCM / IMU (STM32F103C8T6)
 
-Firmware cho Node 4 trong hệ thống *Smart Car CAN Bus*. Node này đảm nhận:
+Firmware cho Node 4 trong hệ thống *Smart Car CAN Bus*, theo **ICD v2.1** (`docs/can_network_architecture_v2_1.html`, chốt ngày 01.12.2026). Node này đảm nhận:
 
-- **IMU MPU-6050**: đo góc dốc Pitch (để Node 2 bù ga), góc Yaw (cho Mode 3) và phát hiện va chạm (a_x < −2.5 g).
-- **Đồng hồ táp-lô LCD 2004**: hiển thị tốc độ, mode, pin, góc dốc, quãng đường, cảnh báo và heartbeat của 4 node.
-- **BCM**: xi-nhan, hazard, đèn phanh, còi.
-- **Đo pin** qua cầu chia áp 10k/2.2k.
+- **IMU** (MPU-6500 trên xe; MPU-6050/9250/9255 cũng dùng được): góc dốc Pitch (`0x300`), góc Yaw (`0x310`), và phát hiện va chạm khi a_x < −2.5 g (`0x020`).
+- **Đồng hồ táp-lô LCD** (1602 trên xe; 2004 cũng dùng được): hiển thị mode và trạng thái **thật** của ECU (lấy từ `0x210`), tốc độ có dấu, góc dốc/Yaw, các cảnh báo, và heartbeat 4 node.
 - **Heartbeat Monitor**: báo node OFFLINE nếu quá 600 ms không nhận được nhịp tim.
+- **Không đo pin**: `0x350` đã ngừng dùng theo ICD v2.1, chân PA0 để dự phòng. Đèn LED và còi không bắt buộc.
 
 Trạng thái:
 - Là **project STM32CubeIDE**, sinh từ [Node4_Cluster_STM32.ioc](Node4_Cluster_STM32.ioc) bằng STM32CubeMX 6.18.1.
-- **Build bằng STM32CubeIDE 2.2.0: 0 errors, 0 warnings** (bản Debug: 40,4 KB FLASH).
-- **Build bằng Makefile: không cảnh báo** (FLASH 28,8 KB / 64 KB, RAM 4,3 KB / 20 KB).
-- **165/165 unit test đạt** trên PC.
-- **Chưa chạy thử trên board thật.**
-- Dùng hợp đồng chung `firmware/Common` (bản trên `main`, commit `70e548a`).
+- **Build bằng Makefile: không cảnh báo** (FLASH 27,2 KB / 64 KB).
+- **194/194 unit test đạt** trên PC, gồm các ví dụ mẫu trong ICD v2.1: `B0 FF`, `84 03`, `AA E7`, `E2 FF D2 04`, `00 02 00 03 2A`.
+- **Đã chạy trên xe**, gồm MPU-6500, LCD 1602, và CAN với Node 2. Bản theo ICD v2.1 cần nạp và kiểm tra lại trên xe.
 
 ---
 
-## 1. Dùng chung `firmware/Common`
+## 1. Thứ tự byte và `firmware/Common`
 
-Node 4 dùng trực tiếp `../Common/can_messages.h` (ID, enum, struct) và `../Common/can_codec.c` (đóng gói / giải mã). Makefile đã trỏ include và biên dịch file này, nên **không có bản sao** Common nào trong thư mục Node 4.
+- **ICD v2.1 quy định mọi trường nhiều byte là little-endian**, số có dấu dùng bù hai.
+- `firmware/Common/can_codec.c` hiện **vẫn là big-endian** và chưa có các bản tin mới. Vì vậy, các bản tin nhiều byte (`0x200`, `0x300`, `0x310`) và `0x210` được Node 4 tự đóng gói và giải mã bằng các hàm `ICD_xxx` trong [App_Cluster/can_codec_ext.c](App_Cluster/can_codec_ext.c).
+- Các bản tin chỉ gồm byte đơn (`0x050`, `0x100`, `0x120`) vẫn dùng hàm của Common.
+- Khi Thành viên 1 cập nhật Common sang v2.1, thay các hàm `ICD_xxx` bằng hàm tương ứng của Common.
 
-- **Thứ tự byte:** theo Common, số 16 bit là **big-endian** (byte cao trước). Áp dụng cho `0x200` Odometry và `0x300` Pitch.
-- **Phần Common chưa có** nằm trong [App_Cluster/can_codec_ext.c](App_Cluster/can_codec_ext.c). File này cùng kiểu API `CAN_Pack_xxx / CAN_Unpack_xxx` và cùng big-endian với Common, gồm:
-  - `CruiseSet` (0x130), `Obstacle` (0x250), `Battery` (0x350), `Heartbeat` (0x70x);
-  - hằng số DLC;
-  - phần **đề xuất**: `0x310 YAW_DATA`, cờ `0x00` để gỡ khóa va chạm.
-
-  Khi Common bổ sung hàm nào thì xóa hàm tương ứng ở đây. Nếu quên, lúc link sẽ báo `multiple definition`.
-
-## 2. Bản tin CAN
+## 2. Bản tin CAN (ICD v2.1)
 
 ### Node 4 gửi đi
 
-| ID | Struct (Common) | Chu kỳ | Ai dùng |
+| ID | DLC | Nội dung | Chu kỳ |
 |---|---|---|---|
-| `0x020` CRASH_EVENT | `can_msg_crash_t`: `crash_flag = 0xAA` (`CAN_CRASH_MAGIC_FLAG`), `peak_accel_01g` | Ngay khi va chạm, lặp lại mỗi 200 ms khi còn khóa | Node 2 cắt motor |
-| `0x300` INCLINE_DATA | `can_msg_incline_t`: `pitch_deg_x10` (big-endian) | 50 ms | Node 2 bù dốc Cruise |
-| `0x310` YAW_DATA (*đề xuất*) | `can_msg_yaw_t` (trong `can_codec_ext.h`): Yaw × 10, tốc độ quay × 10 | 20 ms | Node 2, Mode 3 |
-| `0x350` BATTERY_STATUS | `can_msg_battery_t`: `voltage_01v`, `soc_pct` | 500 ms | Node 1 (Web) |
-| `0x703` HEARTBEAT_BCM | `NODE_STATUS_OK` (0x00) / `NODE_STATUS_PERIPH_ER` (0x01, khi IMU hoặc LCD hỏng) | 200 ms | Node 1 |
-
-Khi IMU hỏng hoặc đang hiệu chỉnh, Node 4 **ngừng gửi** `0x300` và `0x310` thay vì gửi giá trị cũ.
+| `0x020` CRASH_EVENT | 2 | B0 = `0xAA`; B1 = int8 gia tốc dọc **âm** ×10 (−2,5 g → `E7`) | Ngay khi phát hiện, rồi **lặp mỗi 50 ms**. Giữ nguyên cho tới khi **reset Node 4**; không bao giờ tự gửi bản tin "hết va chạm" |
+| `0x300` INCLINE_DATA | 2 | int16 LE: Pitch ×10, giới hạn ±900, dương là đầu xe ngẩng. `0x8000` khi IMU lỗi hoặc đang hiệu chỉnh | 50 ms |
+| `0x310` YAW_DATA | 2 | int16 LE: Yaw ×10 so với lúc hiệu chỉnh, −1800..1799, dương là quay trái. `0x8000` khi IMU lỗi hoặc đang hiệu chỉnh | 50 ms |
+| `0x703` HEARTBEAT_BCM | 1 | `00` khỏe · `01` lỗi IMU · `02` lỗi nội bộ Node 4 (LCD, CAN bus-off) | 200 ms |
 
 ### Node 4 nhận
 
-`0x050` AEB • `0x100` lệnh lái tay (xi-nhan, đèn phanh) • `0x120` mode (hiển thị, gỡ khóa va chạm) • `0x130` Cruise • `0x200` tốc độ / quãng đường • `0x250` khoảng cách vật cản • `0x700`–`0x702` heartbeat.
-
-Bộ lọc phần cứng bxCAN chỉ nhận đúng 9 ID trên.
+| ID | Dùng để |
+|---|---|
+| `0x210` ECU_STATUS | Mode và trạng thái thật của ECU (INIT, IDLE, RUN, AEB, FAILSAFE, CRASH), lý do dừng, bit "encoder valid". Quá 300 ms không nhận thì coi như không biết |
+| `0x200` ODOMETRY_SPEED | Tốc độ (int16 LE, có dấu) và quãng đường. Chỉ hiển thị khi `0x200` mới hơn 150 ms **và** `0x210` báo encoder valid |
+| `0x050` AEB_TRIGGER | Cảnh báo AEB trên LCD; khoảng cách `255` là không hợp lệ |
+| `0x100`, `0x120`, `0x130`, `0x250` | Thông tin thêm (xi-nhan, đèn phanh) |
+| `0x700`–`0x702` | Heartbeat Monitor; status khác `00` hiển thị là lỗi |
 
 ### Bit timing
 
 Node 2 (`PTMCAN_BITRATE_500KBPS_8MHz`) dùng 16 Tq, điểm lấy mẫu 81,25 %, RJW 3 Tq. Xung 36 MHz của STM32 không chia ra 16 Tq được, nên Node 4 dùng 18 Tq: điểm lấy mẫu 83,3 % (gần nhất có thể) và SJW 3 Tq (bằng Node 2). Các giá trị này nằm trong file `.ioc`: Prescaler 4, BS1 14, BS2 3, SJW 3.
+
+### Hiển thị trên LCD 1602 (không đổi trang)
+
+```
+MN RUN   25 1234      <- mode (MN/CR/AU), trạng thái ECU, tốc độ cm/s, heartbeat 4 node
+P:+12.5 Y:+090        <- góc dốc + Yaw, hoặc cảnh báo
+```
+
+- **Heartbeat:** hiện số của node là node đó OK, `.` là offline, `E` là lỗi, `?` là chưa biết. Riêng Node 4 hiện `C` khi IMU đang hiệu chỉnh.
+- **Khi chưa có `0x210`:** dòng 1 hiện `-- ----  --`, vì ICD yêu cầu không được suy ra trạng thái từ lệnh mà Node 1 gửi.
+- **Cảnh báo, theo thứ tự ưu tiên:** `!! CRASH -2.5g`, `!! AEB      9cm`, lỗi CAN, `ECU FAILSAFE  12` (12 là lý do dừng).
 
 ---
 
@@ -121,9 +125,8 @@ Khi sinh lại code:
 make CC="python -m ziglang cc"
 ```
 
-Kết quả mong đợi: `Ket qua: 165 dat, 0 loi`.
+Kết quả mong đợi: `Ket qua: 194 dat, 0 loi`.
 
-**Loại LCD:** chọn bằng `CFG_LCD_COLS` / `CFG_LCD_ROWS` trong `node4_config.h`. Mặc định đang là 16×2 (LCD 1602, đúng với bộ linh kiện đang test). Đặt 20×4 nếu dùng LCD 2004 theo tài liệu thiết kế. Với LCD 1602, dòng 2 tự đổi trang mỗi 2 giây: pin và góc dốc → heartbeat → quãng đường và Yaw. Khi có cảnh báo (va chạm, AEB, lỗi CAN, pin yếu) thì dòng 2 hiện cảnh báo thay cho các trang này.
 
 **Test trên bàn khi chưa có node khác:** đặt `CFG_CAN_LOOPBACK 1` trong [node4_config.h](App_Cluster/node4_config.h). Khi đó CAN tự gửi và tự nhận bên trong chip, không cần transceiver.
 
@@ -139,16 +142,16 @@ firmware/
     │   ├── app_node4.c        Vòng lặp chính, lập lịch các tác vụ
     │   ├── node4_config.h     Tham số
     │   ├── bxcan_if.c         bxCAN: bộ lọc ID, ngắt nhận, gửi ưu tiên 0x020 (Node 3 dùng lại được)
-    │   ├── can_codec_ext.c    Bổ sung cho Common/can_codec
+    │   ├── can_codec_ext.c    Đóng gói / giải mã theo ICD v2.1 (little-endian)
     │   ├── mpu6050_imu.c      Driver MPU-6050
     │   ├── imu_filter.c       Bộ lọc Pitch, Yaw, hiệu chỉnh gyro
     │   ├── crash_detect.c     Phát hiện va chạm
     │   ├── lcd2004_dash.c     Driver LCD (PCF8574)
     │   ├── lcd_fb.c           Bộ đệm LCD, chỉ ghi ký tự thay đổi
-    │   ├── cluster_display.c  Nội dung 4 dòng LCD
-    │   ├── bcm_io.c           GPIO đèn/còi, ADC đo pin
+    │   ├── cluster_display.c  Nội dung LCD 1602 / 2004
+    │   ├── bcm_io.c           GPIO đèn/còi (không bắt buộc)
     │   ├── bcm_lights.c       Logic xi-nhan / hazard / phanh / còi
-    │   ├── battery.c          ADC → V → %
+    │   ├── battery.c          ADC → V → % (không dùng từ ICD v2.1)
     │   ├── heartbeat_monitor.c
     │   ├── vehicle_state.c    Tổng hợp trạng thái xe từ CAN
     │   ├── i2c_bus.c          I2C dùng chung + giải phóng bus bị treo
@@ -177,15 +180,13 @@ So với bản viết tay trước đây, có 1 khác biệt: **không còn tự
 
 ## 6. Cần chốt với nhóm
 
-1. **Đưa vào Common:** các hàm trong `can_codec_ext.c` và hằng số DLC. Comment trong Common ghi là có "13 bản tin" nhưng hiện mới làm 6.
-2. **`0x310 YAW_DATA`:** Mode 3 cần góc Yaw.
-3. **Gỡ khóa va chạm:** Node 4 giữ trạng thái va chạm cho tới khi nhận `0x120`, rồi gửi `0x020` với `crash_flag = 0x00`.
-4. **Node 2 (`node2_can_if.c`):**
-   - hiện chỉ có mailbox nhận `0x020 / 0x050 / 0x100 / 0x120`, cần thêm `0x300` (bù dốc) và `0x310` (Mode 3);
-   - callback nhận đang bỏ qua `0x020`;
-   - nên giám sát thêm heartbeat `0x703`.
-5. Thêm **chân PB1** (INT của MPU-6050) vào sơ đồ đấu dây chung.
-6. Node 3 (cũng là STM32F103, cũng dùng PB8/PB9) có thể lấy luôn `App_Cluster/bxcan_if.c` và phần cấu hình CAN trong `.ioc` này.
+1. **Cập nhật `firmware/Common` sang ICD v2.1** (việc của Thành viên 1): chuyển sang little-endian; thêm `0x030`, `0x210`, `0x310`, `0x141`; bỏ `0x350`. Sau đó Node 4 bỏ các hàm `ICD_xxx` tự viết và dùng hàm của Common.
+2. **Mã IMU:** ICD v2.1 vẫn ghi "TBD". Đã xác nhận trên xe là **MPU-6500** (WHO_AM_I = `0x70`).
+3. **Loại LCD:** ICD v2.1 vẫn ghi "TBD". Trên xe đang dùng **LCD 1602** (16×2).
+4. **Transceiver:** ICD v2.1 ghi cả bus dùng TJA1050, loại cần nguồn **5V**. Chân RXD của TJA1050 ra mức 5V, và chân PB8 của Node 4 chịu được 5V.
+5. **Node 1:** phải đọc `0x200`/`0x300` theo little-endian và có dấu (ICD v2.1 đã ghi việc này cho Gateway).
+6. **Node 2:** phải xử lý `0x020` (cờ `0xAA`, latch), `0x300`, `0x310`, và giám sát heartbeat `0x703` (quá 500 ms thì dừng an toàn).
+7. Node 3 (ESP32) gửi `0x250` dài **5 byte**, trong khi ICD v2.1 ghi DLC = 3. Node 4 chỉ đọc 3 byte đầu nên vẫn tương thích.
 
 ## 7. Chưa kiểm chứng
 
