@@ -10,7 +10,6 @@ void vehicle_state_init(vehicle_state_t *vs)
 {
     memset(vs, 0, sizeof(*vs));
     vs->mode = (uint8_t)DRIVE_MODE_MANUAL;
-    vs->batt_enabled = true;
     for (uint8_t i = 0U; i < HB_NUM_NODES; i++)
     {
         vs->hb[i] = HB_UNKNOWN;
@@ -66,11 +65,21 @@ uint8_t vehicle_state_on_frame(vehicle_state_t *vs, hb_monitor_t *hb,
         case CAN_ID_ODOMETRY_SPEED:
         {
             can_msg_odometry_t m;
-            if (!CAN_Unpack_Odometry(f->data, f->dlc, &m)) { break; }
+            if (!ICD_Unpack_Odometry(f->data, f->dlc, &m)) { break; }      /* little-endian */
             vs->speed_cms = m.avg_speed_cms;
             vs->odo_cm    = m.total_dist_cm;
             vs->odo_valid = true;
             vs->odo_rx_ms = now_ms;
+            return VS_EVT_NONE;
+        }
+
+        case CAN_ID_ECU_STATUS:
+        {
+            can_msg_ecu_status_t m;
+            if (!ICD_Unpack_EcuStatus(f->data, f->dlc, &m)) { break; }
+            vs->ecu       = m;
+            vs->ecu_valid = true;
+            vs->ecu_rx_ms = now_ms;
             return VS_EVT_NONE;
         }
 
@@ -114,4 +123,15 @@ bool vehicle_state_manual_fresh(const vehicle_state_t *vs, uint32_t now_ms)
 bool vehicle_state_odo_fresh(const vehicle_state_t *vs, uint32_t now_ms)
 {
     return vs->odo_valid && ((uint32_t)(now_ms - vs->odo_rx_ms) <= VS_ODO_STALE_MS);
+}
+
+bool vehicle_state_ecu_fresh(const vehicle_state_t *vs, uint32_t now_ms)
+{
+    return vs->ecu_valid && ((uint32_t)(now_ms - vs->ecu_rx_ms) <= VS_ECU_STALE_MS);
+}
+
+bool vehicle_state_speed_valid(const vehicle_state_t *vs, uint32_t now_ms)
+{
+    return vehicle_state_odo_fresh(vs, now_ms) && vehicle_state_ecu_fresh(vs, now_ms) &&
+           ((vs->ecu.flags & ECU_FLAG_ENCODER_VALID) != 0U);
 }

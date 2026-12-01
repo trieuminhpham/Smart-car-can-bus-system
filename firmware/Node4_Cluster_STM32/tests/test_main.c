@@ -47,77 +47,73 @@ static int g_pass;
 /*===========================================================*/
 static void test_can_codec(void)
 {
-    printf("[Common/can_codec + can_codec_ext]\n");
+    printf("[ICD v2.1 codec (little-endian)]\n");
     uint8_t b[8];
+    int16_t v;
 
-    /* Pitch -12.3 do: Common dung BIG-ENDIAN -> -123 = 0xFF85 -> FF 85 */
-    can_msg_incline_t inc = { .pitch_deg_x10 = -123 };
+    /* 0x300: Pitch -8.0 do -> B0 FF (test vector trong ICD v2.1) */
     memset(b, 0, sizeof(b));
-    CAN_Pack_Incline(b, &inc);
-    CHECK(b[0] == 0xFFU);
-    CHECK(b[1] == 0x85U);
-    can_msg_incline_t inc2;
-    CHECK(CAN_Unpack_Incline(b, CAN_DLC_INCLINE_DATA, &inc2));
-    CHECK(inc2.pitch_deg_x10 == -123);
+    ICD_Pack_Incline(b, icd_pitch_x10(-8.0f));
+    CHECK(b[0] == 0xB0U && b[1] == 0xFFU);
+    CHECK(ICD_Unpack_Incline(b, 2U, &v) && v == -80);
+    CHECK(icd_pitch_x10(95.0f) == 900 && icd_pitch_x10(-120.0f) == -900);
+    ICD_Pack_Incline(b, ICD_I16_INVALID);
+    CHECK(b[0] == 0x00U && b[1] == 0x80U);                  /* 0x8000 invalid */
 
-    can_msg_crash_t cr = { .crash_flag = CAN_CRASH_MAGIC_FLAG, .peak_accel_01g = 34U };
-    CAN_Pack_Crash(b, &cr);
-    CHECK(b[0] == 0xAAU && b[1] == 34U);
+    /* 0x310: Yaw trai 90 do -> 84 03 */
+    ICD_Pack_Yaw(b, icd_yaw_x10(90.0f));
+    CHECK(b[0] == 0x84U && b[1] == 0x03U);
+    CHECK(ICD_Unpack_Yaw(b, 2U, &v) && v == 900);
+    CHECK(icd_yaw_x10(179.98f) == 1799);
+    CHECK(icd_yaw_x10(-180.0f) == -1800);
+    CHECK(icd_yaw_x10(-90.0f) == -900);
 
-    can_msg_battery_t bt = { .voltage_01v = 118U, .soc_pct = 87U };
-    CAN_Pack_Battery(b, &bt);
-    CHECK(b[0] == 118U && b[1] == 87U);
-    can_msg_battery_t bt2;
-    CHECK(CAN_Unpack_Battery(b, 2U, &bt2) && bt2.voltage_01v == 118U && bt2.soc_pct == 87U);
-    CHECK(!CAN_Unpack_Battery(b, 1U, &bt2));
+    /* 0x020: AA E7 = crash -2.5 g */
+    ICD_Pack_Crash(b, CAN_CRASH_MAGIC_FLAG, icd_crash_peak_x10(25U));
+    CHECK(b[0] == 0xAAU && b[1] == 0xE7U);
+    CHECK(icd_crash_peak_x10(0U) == 0);
+    CHECK(icd_crash_peak_x10(200U) == -128);                /* Bao hoa */
 
-    CAN_Pack_Heartbeat(b, NODE_STATUS_PERIPH_ER);
+    /* 0x200: E2 FF D2 04 -> -30 cm/s, 1234 cm */
+    uint8_t od[4] = { 0xE2U, 0xFFU, 0xD2U, 0x04U };
+    can_msg_odometry_t o;
+    CHECK(ICD_Unpack_Odometry(od, 4U, &o) && o.avg_speed_cms == -30 && o.total_dist_cm == 1234U);
+    CHECK(!ICD_Unpack_Odometry(od, 3U, &o));
+
+    /* 0x210: 00 02 00 03 2A = Manual RUN, armed + encoder valid, token 42 */
+    uint8_t es[5] = { 0x00U, 0x02U, 0x00U, 0x03U, 0x2AU };
+    can_msg_ecu_status_t e;
+    CHECK(ICD_Unpack_EcuStatus(es, 5U, &e));
+    CHECK(e.mode == 0U && e.state == ECU_STATE_RUN && e.token == 42U);
+    CHECK((e.flags & ECU_FLAG_ARMED) != 0U && (e.flags & ECU_FLAG_ENCODER_VALID) != 0U);
+    CHECK(!ICD_Unpack_EcuStatus(es, 4U, &e));
+
+    /* Ban tin byte don van giai ma bang Common: 0x100 "36 CE 01", 0x050 "01 0A" */
+    uint8_t mc[3] = { 0x36U, 0xCEU, 0x01U };
+    can_msg_manual_t m;
+    CHECK(CAN_Unpack_ManualControl(mc, 3U, &m) && m.speed_pct == 54U && m.steer_pct == -50 &&
+          m.direction == DRIVE_DIR_FORWARD);
+    uint8_t ae[2] = { 0x01U, 0x0AU };
+    can_msg_aeb_t a;
+    CHECK(CAN_Unpack_AEB(ae, 2U, &a) && a.brake_active == 1U && a.min_distance_cm == 10U);
+
+    CAN_Pack_Heartbeat(b, HB4_IMU_ERROR);
     uint8_t st;
     CHECK(b[0] == 0x01U && CAN_Unpack_Heartbeat(b, 1U, &st) && st == 0x01U);
     CHECK(!CAN_Unpack_Heartbeat(b, 0U, &st));
 
-    /* Yaw (de xuat): big-endian giong Common */
-    can_msg_yaw_t yw = { .yaw_deg_x10 = 900, .yaw_rate_dps_x10 = -250 };
-    CAN_Pack_Yaw(b, &yw);
-    CHECK(b[0] == 0x03U && b[1] == 0x84U && b[2] == 0xFFU && b[3] == 0x06U);
-    can_msg_yaw_t yw2;
-    CHECK(CAN_Unpack_Yaw(b, CAN_DLC_YAW_DATA, &yw2) && yw2.yaw_deg_x10 == 900 && yw2.yaw_rate_dps_x10 == -250);
-
-    /* Odometry tu Node 2 (dong goi bang Common): 30 cm/s, 1500 cm = 0x05DC */
-    can_msg_odometry_t od = { .avg_speed_cms = 30, .total_dist_cm = 1500U };
-    CAN_Pack_Odometry(b, &od);
-    CHECK(b[0] == 0x00U && b[1] == 30U && b[2] == 0x05U && b[3] == 0xDCU);
-    can_msg_odometry_t o;
-    CHECK(CAN_Unpack_Odometry(b, 4U, &o) && o.avg_speed_cms == 30 && o.total_dist_cm == 1500U);
-    CHECK(!CAN_Unpack_Odometry(b, 3U, &o));                  /* DLC qua ngan */
-
-    /* Lenh lai tay: Steer am (re trai) */
-    can_msg_manual_t mc = { .speed_pct = 50U, .steer_pct = -60, .direction = DRIVE_DIR_FORWARD };
-    CAN_Pack_ManualControl(b, &mc);
-    can_msg_manual_t m;
-    CHECK(CAN_Unpack_ManualControl(b, 3U, &m) && m.steer_pct == -60 && m.speed_pct == 50U &&
-          m.direction == DRIVE_DIR_FORWARD);
-
-    can_msg_cruise_t cs = { .target_speed_cms = 30U, .enable = 1U };
-    CAN_Pack_CruiseSet(b, &cs);
-    can_msg_cruise_t cs2;
-    CHECK(CAN_Unpack_CruiseSet(b, 2U, &cs2) && cs2.target_speed_cms == 30U && cs2.enable == 1U);
-
-    can_msg_obstacle_t ob = { .front_cm = 12U, .left_cm = 40U, .right_cm = 200U };
-    CAN_Pack_Obstacle(b, &ob);
-    can_msg_obstacle_t ob2;
-    CHECK(CAN_Unpack_Obstacle(b, 3U, &ob2) && ob2.front_cm == 12U && ob2.right_cm == 200U);
+    uint8_t cs[2] = { 0x1EU, 0x01U };
+    can_msg_cruise_t c;
+    CHECK(CAN_Unpack_CruiseSet(cs, 2U, &c) && c.target_speed_cms == 30U && c.enable == 1U);
+    uint8_t ob[3] = { 0x0AU, 0x28U, 0xFFU };
+    can_msg_obstacle_t obs;
+    CHECK(CAN_Unpack_Obstacle(ob, 3U, &obs) && obs.front_cm == 10U && obs.right_cm == ICD_DIST_INVALID);
 
     uint8_t idx;
     CHECK(can_heartbeat_node_index(0x701U, &idx) && idx == 1U);
     CHECK(can_heartbeat_node_index(0x703U, &idx) && idx == 3U);
     CHECK(!can_heartbeat_node_index(0x704U, &idx));
     CHECK(!can_heartbeat_node_index(0x6FFU, &idx));
-
-    CHECK(can_float_to_i16_x10(12.34f) == 123);
-    CHECK(can_float_to_i16_x10(-12.36f) == -124);
-    CHECK(can_float_to_i16_x10(5000.0f) == 32767);
-    CHECK(can_float_to_i16_x10(-5000.0f) == -32768);
 }
 
 /*===========================================================*/
@@ -428,20 +424,19 @@ static void test_bcm(void)
 /*===========================================================*/
 static void test_vehicle_state_and_display(void)
 {
-    printf("[vehicle_state + cluster_display]\n");
+    printf("[vehicle_state + LCD 2004]\n");
     vehicle_state_t vs;
     hb_monitor_t hb;
     vehicle_state_init(&vs);
     hb_monitor_init(&hb, 600U, 0U);
 
-    can_frame_t aeb = { .id = 0x050U, .dlc = 2U, .data = { 0x01U, 12U } };
+    can_frame_t aeb = { .id = 0x050U, .dlc = 2U, .data = { 0x01U, 10U } };
     CHECK(vehicle_state_on_frame(&vs, &hb, &aeb, 100U) == VS_EVT_AEB_CHANGED);
-    CHECK(vs.aeb_active && vs.aeb_distance_cm == 12U);
-    CHECK(vehicle_state_on_frame(&vs, &hb, &aeb, 110U) == VS_EVT_NONE);   /* Khong doi */
+    CHECK(vs.aeb_active && vs.aeb_distance_cm == 10U);
+    CHECK(vehicle_state_on_frame(&vs, &hb, &aeb, 110U) == VS_EVT_NONE);
 
     can_frame_t mode = { .id = 0x120U, .dlc = 2U, .data = { 2U, 1U } };
     CHECK(vehicle_state_on_frame(&vs, &hb, &mode, 120U) == VS_EVT_MODE_CMD);
-    CHECK(vs.mode == DRIVE_MODE_AUTO_MAP && vs.route_id == 1U);
 
     can_frame_t hbf = { .id = 0x702U, .dlc = 1U, .data = { 0x00U } };
     CHECK(vehicle_state_on_frame(&vs, &hb, &hbf, 130U) == VS_EVT_HEARTBEAT);
@@ -450,26 +445,35 @@ static void test_vehicle_state_and_display(void)
     can_frame_t unknown = { .id = 0x555U, .dlc = 1U, .data = { 0 } };
     CHECK(vehicle_state_on_frame(&vs, &hb, &unknown, 140U) == VS_EVT_UNHANDLED);
 
-    /* Big-endian: 25 cm/s = 00 19, 150 cm = 00 96 */
-    can_frame_t od = { .id = 0x200U, .dlc = 4U, .data = { 0x00U, 25U, 0x00U, 150U } };
+    /* 0x200 little-endian; toc do chi hop le khi co 0x210 + encoder valid */
+    can_frame_t od = { .id = 0x200U, .dlc = 4U, .data = { 0xE2U, 0xFFU, 0xD2U, 0x04U } };
     (void)vehicle_state_on_frame(&vs, &hb, &od, 1000U);
-    CHECK(vs.speed_cms == 25 && vs.odo_cm == 150U);
-    CHECK(vehicle_state_odo_fresh(&vs, 1400U));
-    CHECK(!vehicle_state_odo_fresh(&vs, 1600U));
+    CHECK(vs.speed_cms == -30 && vs.odo_cm == 1234U);
+    CHECK(!vehicle_state_speed_valid(&vs, 1000U));             /* Chua co 0x210 */
+    can_frame_t es = { .id = 0x210U, .dlc = 5U, .data = { 0x00U, 0x02U, 0x00U, 0x03U, 0x2AU } };
+    (void)vehicle_state_on_frame(&vs, &hb, &es, 1000U);
+    CHECK(vs.ecu.state == ECU_STATE_RUN);
+    CHECK(vehicle_state_speed_valid(&vs, 1100U));
+    CHECK(!vehicle_state_speed_valid(&vs, 1200U));             /* 0x200 cu > 150 ms */
+    CHECK(vehicle_state_ecu_fresh(&vs, 1300U));
+    CHECK(!vehicle_state_ecu_fresh(&vs, 1301U));               /* 0x210 cu > 300 ms */
+    es.data[3] = 0x01U;                                         /* Encoder khong hop le */
+    (void)vehicle_state_on_frame(&vs, &hb, &es, 1000U);
+    CHECK(!vehicle_state_speed_valid(&vs, 1100U));
 
-    /* --- Hien thi --- */
+    /* --- LCD 2004 --- */
     vehicle_state_init(&vs);
-    vs.mode = DRIVE_MODE_MANUAL;
     vs.odo_valid = true; vs.odo_rx_ms = 1000U; vs.speed_cms = 25; vs.odo_cm = 150U;
-    vs.batt_valid = true; vs.batt_v = 11.84f; vs.batt_pct = 87U;
+    vs.ecu_valid = true; vs.ecu_rx_ms = 1000U; vs.ecu.mode = DRIVE_MODE_MANUAL;
+    vs.ecu.state = ECU_STATE_RUN; vs.ecu.flags = ECU_FLAG_ARMED | ECU_FLAG_ENCODER_VALID;
     vs.imu_ok = true; vs.pitch_deg = 12.46f; vs.yaw_deg = 90.2f;
     vs.hb[0] = HB_OK; vs.hb[1] = HB_OK; vs.hb[2] = HB_OFFLINE;
 
     cluster_lines_t L;
     cluster_display_render(&vs, 1100U, L);
-    CHECK_STR(L[0], "MANUAL  V:  25cm/s");
-    CHECK_STR(L[1], "B:11.8V  87% P:+12.5");
-    CHECK_STR(L[2], "ODO:  150cm Y:+090");
+    CHECK_STR(L[0], "MANUAL RUN    25cm/s");
+    CHECK_STR(L[1], "P:+12.5  Y:+090");
+    CHECK_STR(L[2], "ODO:  150cm");
     CHECK_STR(L[3], "1:OK 2:OK 3:OF 4:OK");
 
     vs.aeb_active = true; vs.aeb_distance_cm = 9U;
@@ -478,20 +482,12 @@ static void test_vehicle_state_and_display(void)
 
     vs.crash_latched = true; vs.crash_peak_g = 3.42f;
     cluster_display_render(&vs, 1100U, L);
-    CHECK_STR(L[2], "!!CRASH IMPACT 3.4g");
+    CHECK_STR(L[2], "!!CRASH IMPACT-3.4g");
 
     vs.crash_latched = false; vs.aeb_active = false;
-    vs.mode = DRIVE_MODE_CRUISE; vs.cruise_known = true; vs.cruise_enabled = true; vs.cruise_speed_cms = 30U;
-    vs.pitch_deg = -3.2f;
-    vs.imu_ok = false;
-    cluster_display_render(&vs, 5000U, L);                  /* Odometry cu -> "--" */
-    CHECK_STR(L[0], "CRU>30  V:  --cm/s");
-    CHECK_STR(L[1], "B:11.8V  87% P: ERR ");
-    CHECK_STR(L[3], "1:OK 2:OK 3:OF 4:ER");
-
-    vs.imu_ok = true;
-    cluster_display_render(&vs, 5000U, L);
-    CHECK_STR(L[1], "B:11.8V  87% P:- 3.2");
+    cluster_display_render(&vs, 5000U, L);                     /* 0x200 + 0x210 deu cu */
+    CHECK_STR(L[0], "------ ----   --cm/s");
+    CHECK_STR(L[2], "ODO:  ---cm");
 
     for (int r = 0; r < 4; r++)
     {
@@ -502,7 +498,6 @@ static void test_vehicle_state_and_display(void)
 /*===========================================================*/
 static void test_lcd1602(void)
 {
-    cluster_display_set_page_ms(2000U);          /* Cac kiem tra doi trang ben duoi */
     printf("[LCD 1602 16x2]\n");
 
     /* Bo dem 16 x 2: cat chuoi o cot 16, bo qua dong 2..3 */
@@ -525,65 +520,59 @@ static void test_lcd1602(void)
 
     vehicle_state_t vs;
     vehicle_state_init(&vs);
-    vs.odo_valid = true; vs.odo_rx_ms = 1000U; vs.speed_cms = 25; vs.odo_cm = 150U;
-    vs.batt_valid = true; vs.batt_v = 11.84f; vs.batt_pct = 87U;
+    vs.odo_valid = true; vs.odo_rx_ms = 1000U; vs.speed_cms = 25;
+    vs.ecu_valid = true; vs.ecu_rx_ms = 1000U; vs.ecu.mode = DRIVE_MODE_MANUAL;
+    vs.ecu.state = ECU_STATE_RUN; vs.ecu.flags = ECU_FLAG_ENCODER_VALID;
     vs.imu_ok = true; vs.pitch_deg = 12.46f; vs.yaw_deg = 90.2f;
-    vs.hb[0] = HB_OK; vs.hb[1] = HB_OK; vs.hb[2] = HB_OFFLINE;
+    vs.hb[0] = HB_OK; vs.hb[1] = HB_OK; vs.hb[2] = HB_OK;
 
     cluster_lines_t L;
     cluster_display_render_1602(&vs, 1100U, L);
-    CHECK_STR(L[0], "MAN  25cm/s  87%");
-    CHECK_STR(L[1], "B:11.8V P:+12.5");
-    cluster_display_render_1602(&vs, 2100U, L);
-    CHECK_STR(L[1], "1OK 2OK 3OF 4OK");
-    cluster_display_render_1602(&vs, 4100U, L);
-    CHECK_STR(L[0], "MAN  --cm/s  87%");               /* Odometry da cu */
-    CHECK_STR(L[1], "ODO:  --- Y:+090");
+    CHECK_STR(L[0], "MN RUN   25 1234");
+    CHECK_STR(L[1], "P:+12.5 Y:+090");
 
+    cluster_display_render_1602(&vs, 3100U, L);                /* 0x210 cu -> khong biet */
+    CHECK_STR(L[0], "-- ----  -- 1234");
+    CHECK_STR(L[1], "P:+12.5 Y:+090");                         /* Dong 2 co dinh */
+
+    vs.ecu.mode = DRIVE_MODE_CRUISE; vs.ecu.state = ECU_STATE_IDLE; vs.speed_cms = -30;
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[0], "CR IDLE -30 1234");                       /* Toc do co dau */
+
+    vs.ecu.flags = 0U;                                          /* Encoder khong hop le */
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[0], "CR IDLE  -- 1234");
+
+    vs.hb[0] = HB_OFFLINE; vs.hb[2] = HB_FAULT; vs.imu_calibrating = true;
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[0], "CR IDLE  -- .2EC");
+    CHECK_STR(L[1], "P:CAL Y:---");
+
+    vs.imu_calibrating = false; vs.imu_ok = false; vs.hb[0] = HB_UNKNOWN;
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[0], "CR IDLE  -- ?2EE");
+    CHECK_STR(L[1], "P:ERR Y:---");
+    vs.imu_ok = true;
+
+    /* Canh bao, theo thu tu uu tien tang dan */
+    vs.ecu.state = ECU_STATE_FAILSAFE; vs.ecu.stop_reason = 12U;
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[0], "CR FAIL  -- ?2E4");
+    CHECK_STR(L[1], "ECU FAILSAFE  12");
     vs.can_state = VS_CAN_WARNING;
     cluster_display_render_1602(&vs, 1100U, L);
     CHECK_STR(L[1], "CAN ERR: NO ACK?");
-    vs.aeb_active = true; vs.aeb_distance_cm = 9U;
+    vs.aeb_active = true; vs.aeb_distance_cm = ICD_DIST_INVALID;
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[1], "!! AEB    ---cm");
+    vs.aeb_distance_cm = 9U;
     cluster_display_render_1602(&vs, 1100U, L);
     CHECK_STR(L[1], "!! AEB      9cm");
-    vs.crash_latched = true; vs.crash_peak_g = 3.42f;
+    vs.crash_latched = true; vs.crash_peak_g = 2.5f;
     cluster_display_render_1602(&vs, 1100U, L);
-    CHECK_STR(L[1], "!! CRASH  3.4g");
+    CHECK_STR(L[1], "!! CRASH -2.5g");
 
-    vs.mode = DRIVE_MODE_AUTO_MAP; vs.route_id = 1U; vs.batt_valid = false;
-    vs.imu_ok = false; vs.crash_latched = false; vs.aeb_active = false; vs.can_state = VS_CAN_OK;
-    cluster_display_render_1602(&vs, 1100U, L);
-    CHECK_STR(L[0], "MP1  25cm/s  --%");
-    CHECK_STR(L[1], "B:--.-V P:ERR");
     for (int i = 0; i < 2; i++) { CHECK(strlen(L[i]) <= 16U); }
-
-    /* Xe khong dung pin (CFG_BATT_ENABLE = 0) */
-    vs.mode = DRIVE_MODE_MANUAL; vs.imu_ok = true; vs.batt_enabled = false; vs.batt_valid = false;
-    cluster_display_render_1602(&vs, 1100U, L);
-    CHECK_STR(L[0], "MAN  25cm/s");
-    CHECK_STR(L[1], "Goc doc P:+12.5");
-    cluster_display_render(&vs, 1100U, L);
-    CHECK_STR(L[1], "Goc doc P:+12.5");
-
-    /* Dong 2 co dinh (CFG_LCD_PAGE_MS = 0), khong dung pin */
-    cluster_display_set_page_ms(0U);
-    vs.hb[0] = HB_OFFLINE; vs.hb[1] = HB_OK; vs.hb[2] = HB_OFFLINE;
-    vs.pitch_deg = -3.24f; vs.yaw_deg = -45.4f;
-    cluster_display_render_1602(&vs, 1100U, L);
-    CHECK_STR(L[0], "MAN  25cm/s .2.4");
-    CHECK_STR(L[1], "P:- 3.2 Y:-045");
-    cluster_display_render_1602(&vs, 3100U, L);                /* Khong doi theo thoi gian */
-    CHECK_STR(L[1], "P:- 3.2 Y:-045");
-    vs.imu_calibrating = true; vs.hb[2] = HB_FAULT; vs.hb[0] = HB_UNKNOWN;
-    cluster_display_render_1602(&vs, 1100U, L);
-    CHECK_STR(L[0], "MAN  25cm/s ?2EC");
-    CHECK_STR(L[1], "P:CAL Y:---");
-    vs.imu_calibrating = false;
-    vs.can_state = VS_CAN_WARNING;                              /* Canh bao van uu tien */
-    cluster_display_render_1602(&vs, 1100U, L);
-    CHECK_STR(L[1], "CAN ERR: NO ACK?");
-    vs.can_state = VS_CAN_OK;
-    cluster_display_set_page_ms(2000U);
 
     cluster_display_splash_1602(L);
     CHECK(strlen(L[0]) <= 16U && strlen(L[1]) <= 16U);

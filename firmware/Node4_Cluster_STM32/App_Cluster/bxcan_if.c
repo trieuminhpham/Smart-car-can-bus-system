@@ -22,6 +22,7 @@ static const uint16_t k_rx_ids[] = {
     CAN_ID_AUTO_MODE_CMD,
     CAN_ID_CRUISE_SET,
     CAN_ID_ODOMETRY_SPEED,
+    CAN_ID_ECU_STATUS,
     CAN_ID_DISTANCE_OBSTACLE,
     CAN_ID_HEARTBEAT_GW,
     CAN_ID_HEARTBEAT_ECU,
@@ -31,7 +32,6 @@ static const uint16_t k_rx_ids[] = {
     CAN_ID_CRASH_EVENT,
     CAN_ID_INCLINE_DATA,
     CAN_ID_YAW_DATA,
-    CAN_ID_BATTERY_STATUS,
     CAN_ID_HEARTBEAT_BCM,
 #endif
 };
