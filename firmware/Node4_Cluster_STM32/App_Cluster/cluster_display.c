@@ -3,6 +3,7 @@
  * @note    Chi dung printf so nguyen (khong %f) -> khong can them thu vien float cua newlib-nano.
  */
 #include "cluster_display.h"
+#include "node4_config.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -107,7 +108,14 @@ static void line_batt_pitch(const vehicle_state_t *vs, char *out)
         (void)snprintf(pitch, sizeof(pitch), "P:%c%.4s", sign, num);
     }
 
-    (void)snprintf(out, LINE_SZ, "%.12s %.7s", batt, pitch);
+    if (vs->batt_enabled)
+    {
+        (void)snprintf(out, LINE_SZ, "%.12s %.7s", batt, pitch);
+    }
+    else
+    {
+        (void)snprintf(out, LINE_SZ, "Goc doc %.7s", pitch);         /* Khong dung pin */
+    }
 }
 
 static void line_info_or_alert(const vehicle_state_t *vs, uint32_t now_ms, char *out)
@@ -200,6 +208,61 @@ void cluster_display_splash(cluster_lines_t out)
  *===========================================================*/
 #define LINE16_SZ   17U     /* 16 ky tu + '\0' */
 
+static uint32_t s_page_ms = CFG_LCD_PAGE_MS;    /* 0 = dong 2 co dinh, khong doi trang */
+
+void cluster_display_set_page_ms(uint32_t page_ms)
+{
+    s_page_ms = page_ms;
+}
+
+/* "P:+12.5" / "P:CAL" / "P:ERR" */
+static void fmt_pitch(const vehicle_state_t *vs, char *b, size_t n)
+{
+    char num[16];
+    if (vs->imu_calibrating)  { (void)snprintf(b, n, "P:CAL"); }
+    else if (!vs->imu_ok)     { (void)snprintf(b, n, "P:ERR"); }
+    else
+    {
+        int32_t p10 = round_x10(vs->pitch_deg);
+        fmt_x10_unsigned(num, sizeof(num), (p10 < 0) ? -p10 : p10);
+        (void)snprintf(b, n, "P:%c%.4s", (p10 < 0) ? '-' : '+', num);
+    }
+}
+
+/* "Y:+090" / "Y:---" */
+static void fmt_yaw(const vehicle_state_t *vs, char *b, size_t n)
+{
+    if (vs->imu_ok && !vs->imu_calibrating)
+    {
+        int32_t y = (int32_t)(vs->yaw_deg + ((vs->yaw_deg >= 0.0f) ? 0.5f : -0.5f));
+        unsigned ay = (unsigned)((y < 0) ? -y : y);
+        if (ay > 180U) { ay = 180U; }
+        (void)snprintf(b, n, "Y:%c%03u", (y < 0) ? '-' : '+', ay);
+    }
+    else
+    {
+        (void)snprintf(b, n, "Y:---");
+    }
+}
+
+/* 1 ky tu cho moi node: so cua node = OK, '.' = offline, 'E' = loi, '?' = chua biet */
+static char hb_char(hb_state_t st, char digit)
+{
+    switch (st)
+    {
+        case HB_OK:      return digit;
+        case HB_FAULT:   return 'E';
+        case HB_OFFLINE: return '.';
+        default:         return '?';
+    }
+}
+
+static char self_char(const vehicle_state_t *vs)
+{
+    if (vs->imu_calibrating) { return 'C'; }
+    return vs->imu_ok ? '4' : 'E';
+}
+
 static const char *mode_short(const vehicle_state_t *vs, char *buf, size_t n)
 {
     if (vs->mode == (uint8_t)DRIVE_MODE_MANUAL)      { return "MAN"; }
@@ -235,7 +298,21 @@ static void row16_mode_speed_batt(const vehicle_state_t *vs, uint32_t now_ms, ch
     else                { (void)snprintf(pct, sizeof(pct), " --%%"); }
 
     /* "MAN  25cm/s  87%" */
-    (void)snprintf(out, LINE16_SZ, "%-3.3s%.4scm/s %.4s", mode, spd, pct);
+    if (vs->batt_enabled)
+    {
+        (void)snprintf(out, LINE16_SZ, "%-3.3s%.4scm/s %.4s", mode, spd, pct);
+    }
+    else if (s_page_ms == 0U)
+    {
+        /* Khong dung pin + dong 2 co dinh: dua trang thai 4 node len dong 1 ("MAN  25cm/s 1.34") */
+        (void)snprintf(out, LINE16_SZ, "%-3.3s%.4scm/s %c%c%c%c", mode, spd,
+                       hb_char(vs->hb[0], '1'), hb_char(vs->hb[1], '2'),
+                       hb_char(vs->hb[2], '3'), self_char(vs));
+    }
+    else
+    {
+        (void)snprintf(out, LINE16_SZ, "%-3.3s%.4scm/s", mode, spd);   /* Khong dung pin */
+    }
 }
 
 /* Dong 2 khi khong co canh bao: doi trang moi 2 s (pin + doc / heartbeat / ODO + Yaw) */
@@ -244,7 +321,7 @@ static void row16_page(const vehicle_state_t *vs, uint32_t now_ms, char *out)
     char num[16];
     char a[16];
     char b[16];
-    uint32_t page = (now_ms / 2000U) % 3U;
+    uint32_t page = (now_ms / s_page_ms) % 3U;
 
     if (page == 0U)
     {
@@ -258,15 +335,15 @@ static void row16_page(const vehicle_state_t *vs, uint32_t now_ms, char *out)
             (void)snprintf(a, sizeof(a), "B:--.-V");
         }
 
-        if (vs->imu_calibrating)  { (void)snprintf(b, sizeof(b), "P:CAL"); }
-        else if (!vs->imu_ok)     { (void)snprintf(b, sizeof(b), "P:ERR"); }
+        fmt_pitch(vs, b, sizeof(b));
+        if (vs->batt_enabled)
+        {
+            (void)snprintf(out, LINE16_SZ, "%.7s %.7s", a, b);          /* "B:11.8V P:+12.5" */
+        }
         else
         {
-            int32_t p10 = round_x10(vs->pitch_deg);
-            fmt_x10_unsigned(num, sizeof(num), (p10 < 0) ? -p10 : p10);
-            (void)snprintf(b, sizeof(b), "P:%c%.4s", (p10 < 0) ? '-' : '+', num);
+            (void)snprintf(out, LINE16_SZ, "Goc doc %.7s", b);          /* "Goc doc P:+12.5" */
         }
-        (void)snprintf(out, LINE16_SZ, "%.7s %.7s", a, b);              /* "B:11.8V P:+12.5" */
     }
     else if (page == 1U)
     {
@@ -285,17 +362,7 @@ static void row16_page(const vehicle_state_t *vs, uint32_t now_ms, char *out)
             (void)snprintf(a, sizeof(a), "ODO:  ---");
         }
 
-        if (vs->imu_ok && !vs->imu_calibrating)
-        {
-            int32_t y = (int32_t)(vs->yaw_deg + ((vs->yaw_deg >= 0.0f) ? 0.5f : -0.5f));
-            unsigned ay = (unsigned)((y < 0) ? -y : y);
-            if (ay > 180U) { ay = 180U; }
-            (void)snprintf(b, sizeof(b), "Y:%c%03u", (y < 0) ? '-' : '+', ay);
-        }
-        else
-        {
-            (void)snprintf(b, sizeof(b), "Y:---");
-        }
+        fmt_yaw(vs, b, sizeof(b));
         (void)snprintf(out, LINE16_SZ, "%.9s %.6s", a, b);              /* "ODO:  150 Y:+090" */
     }
 }
@@ -324,6 +391,15 @@ static void row16_info(const vehicle_state_t *vs, uint32_t now_ms, char *out)
     else if (vs->batt_low)
     {
         (void)snprintf(out, LINE16_SZ, "!! LOW BATTERY");
+    }
+    else if (s_page_ms == 0U)
+    {
+        /* Dong 2 co dinh: goc doc + goc Yaw ("P:+12.5 Y:+090") */
+        char pb[16];
+        char yb[16];
+        fmt_pitch(vs, pb, sizeof(pb));
+        fmt_yaw(vs, yb, sizeof(yb));
+        (void)snprintf(out, LINE16_SZ, "%.7s %.6s", pb, yb);
     }
     else
     {

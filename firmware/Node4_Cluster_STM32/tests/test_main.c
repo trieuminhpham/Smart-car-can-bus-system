@@ -502,6 +502,7 @@ static void test_vehicle_state_and_display(void)
 /*===========================================================*/
 static void test_lcd1602(void)
 {
+    cluster_display_set_page_ms(2000U);          /* Cac kiem tra doi trang ben duoi */
     printf("[LCD 1602 16x2]\n");
 
     /* Bo dem 16 x 2: cat chuoi o cot 16, bo qua dong 2..3 */
@@ -555,6 +556,34 @@ static void test_lcd1602(void)
     CHECK_STR(L[0], "MP1  25cm/s  --%");
     CHECK_STR(L[1], "B:--.-V P:ERR");
     for (int i = 0; i < 2; i++) { CHECK(strlen(L[i]) <= 16U); }
+
+    /* Xe khong dung pin (CFG_BATT_ENABLE = 0) */
+    vs.mode = DRIVE_MODE_MANUAL; vs.imu_ok = true; vs.batt_enabled = false; vs.batt_valid = false;
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[0], "MAN  25cm/s");
+    CHECK_STR(L[1], "Goc doc P:+12.5");
+    cluster_display_render(&vs, 1100U, L);
+    CHECK_STR(L[1], "Goc doc P:+12.5");
+
+    /* Dong 2 co dinh (CFG_LCD_PAGE_MS = 0), khong dung pin */
+    cluster_display_set_page_ms(0U);
+    vs.hb[0] = HB_OFFLINE; vs.hb[1] = HB_OK; vs.hb[2] = HB_OFFLINE;
+    vs.pitch_deg = -3.24f; vs.yaw_deg = -45.4f;
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[0], "MAN  25cm/s .2.4");
+    CHECK_STR(L[1], "P:- 3.2 Y:-045");
+    cluster_display_render_1602(&vs, 3100U, L);                /* Khong doi theo thoi gian */
+    CHECK_STR(L[1], "P:- 3.2 Y:-045");
+    vs.imu_calibrating = true; vs.hb[2] = HB_FAULT; vs.hb[0] = HB_UNKNOWN;
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[0], "MAN  25cm/s ?2EC");
+    CHECK_STR(L[1], "P:CAL Y:---");
+    vs.imu_calibrating = false;
+    vs.can_state = VS_CAN_WARNING;                              /* Canh bao van uu tien */
+    cluster_display_render_1602(&vs, 1100U, L);
+    CHECK_STR(L[1], "CAN ERR: NO ACK?");
+    vs.can_state = VS_CAN_OK;
+    cluster_display_set_page_ms(2000U);
 
     cluster_display_splash_1602(L);
     CHECK(strlen(L[0]) <= 16U && strlen(L[1]) <= 16U);

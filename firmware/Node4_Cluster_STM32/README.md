@@ -58,6 +58,9 @@ Node 2 (`PTMCAN_BITRATE_500KBPS_8MHz`) dùng 16 Tq, điểm lấy mẫu 81,25 %,
 
 ## 3. Đấu dây
 
+IMU: dùng được **MPU-6050** (GY-521) hoặc **MPU-6500 / MPU-9250 / MPU-9255** (GY-6500, GY-9250). Firmware tự nhận loại chip qua thanh ghi WHO_AM_I, thử cả địa chỉ 0x68 và 0x69. Trên MPU-9250/9255 chỉ dùng gia tốc và gyro, không dùng la bàn. Với module GY-9250: chân **NCS** để trống hoặc nối 3.3V (để chạy I2C), **FSYNC** nối GND hoặc để trống, **EDA/ECL** để trống.
+
+
 | Chân | Nối tới | Ghi chú |
 |---|---|---|
 | PB9 / PB8 | SN65HVD230 CTX / CRX | CAN remap 2 |
