@@ -9,22 +9,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#if defined(__has_include)
-  #if __has_include("status.h")
-    #include "status.h"
-  #endif
-#endif
-
-#ifndef STATUS_H
-#define STATUS_H
-typedef enum {
-    STATUS_SUCCESS                 = 0x000U,
-    STATUS_ERROR                   = 0x001U,
-    STATUS_BUSY                    = 0x002U,
-    STATUS_TIMEOUT                 = 0x003U,
-    STATUS_CAN_BUFF_OUT_OF_RANGE   = 0x300U
-} status_t;
-#endif
+/* The S32 SDK supplies status_t to every translation unit. */
+#include "status.h"
 
 /* Ma tra ve rieng cua driver: hop thu chua co tin moi (dung de polling) */
 #define PTMCAN_STATUS_NO_DATA       ((status_t)0x3F1U)
@@ -114,6 +100,7 @@ typedef struct {
     uint32_t msg_id;
     uint8_t data_len;
     uint8_t data[PTMCAN_MAX_PAYLOAD_SIZE];
+    bool rx_overrun; /* ICD adapter: at least one frame was lost in this MB. */
 } ptmcan_msgbuff_t;
 
 /**
