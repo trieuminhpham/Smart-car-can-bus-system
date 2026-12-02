@@ -497,10 +497,12 @@ status_t PTMCAN_Receive(uint8_t instance, uint8_t mb_idx, ptmcan_msgbuff_t *rx_m
     rx_msg->msg_id = (mb[1] >> 18U) & PTMCAN_STD_ID_MASK;
 
     // 3. Doc do dai du lieu (DLC)
-    rx_msg->data_len = (uint8_t)((cs >> 16U) & 0x0FU);
-    if (rx_msg->data_len > PTMCAN_MAX_PAYLOAD_SIZE)
+    rx_msg->data_len = (uint8_t)((cs >> 16U) & 0x0FU);   
+    rx_msg->rx_overrun = (code == CAN_MB_CODE_RX_OVERRUN);
+    /* Invalid wire format is reported to the application, never clamped to DLC 8. */
+    if (rx_msg->data_len > PTMCAN_MAX_PAYLOAD_SIZE || (cs & ((1UL << 21U) | (1UL << 20U))))
     {
-        rx_msg->data_len = PTMCAN_MAX_PAYLOAD_SIZE;
+        rx_msg->data_len = 0U;
     }
 
     // 4. Doc du lieu ra mang (Giai ma Big-Endian)

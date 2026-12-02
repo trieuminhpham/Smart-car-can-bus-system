@@ -1,95 +1,63 @@
-#ifndef CAN_MESSAGES_H_
-#define CAN_MESSAGES_H_
-
+#ifndef CAN_MESSAGES_H
+#define CAN_MESSAGES_H
+/* SmartCar wire contract, ICD v2.1. */
 #include <stdint.h>
-#include <stdbool.h>
+#define CAN_CONTRACT_VERSION "2.1"
+#define CAN_BITRATE_BPS 500000U
+#define CAN_ID_CRASH_EVENT (0x020U)
+#define CAN_DLC_CRASH_EVENT (2U)
+#define CAN_ID_RUN_CONTROL (0x030U)
+#define CAN_DLC_RUN_CONTROL (2U)
+#define CAN_ID_AEB_TRIGGER (0x050U)
+#define CAN_DLC_AEB_TRIGGER (2U)
+#define CAN_PERIOD_AEB_TRIGGER_MS (100U)
+#define CAN_ID_MANUAL_CONTROL (0x100U)
+#define CAN_DLC_MANUAL_CONTROL (3U)
+#define CAN_PERIOD_MANUAL_CONTROL_MS (50U)
+#define CAN_ID_AUTO_MODE_CMD (0x120U)
+#define CAN_DLC_AUTO_MODE_CMD (2U)
+#define CAN_ID_CRUISE_SET (0x130U)
+#define CAN_DLC_CRUISE_SET (2U)
+#define CAN_ID_ROUTE_DATA (0x140U)
+#define CAN_DLC_ROUTE_DATA (8U)
+#define CAN_ID_ROUTE_ACK (0x141U)
+#define CAN_DLC_ROUTE_ACK (4U)
+#define CAN_ID_ODOMETRY_SPEED (0x200U)
+#define CAN_DLC_ODOMETRY_SPEED (4U)
+#define CAN_PERIOD_ODOMETRY_SPEED_MS (50U)
+#define CAN_ID_ECU_STATUS (0x210U)
+#define CAN_DLC_ECU_STATUS (5U)
+#define CAN_PERIOD_ECU_STATUS_MS (100U)
+#define CAN_ID_DISTANCE_OBSTACLE (0x250U)
+#define CAN_DLC_DISTANCE_OBSTACLE (3U)
+#define CAN_PERIOD_DISTANCE_OBSTACLE_MS (100U)
+#define CAN_ID_INCLINE_DATA (0x300U)
+#define CAN_DLC_INCLINE_DATA (2U)
+#define CAN_PERIOD_INCLINE_DATA_MS (50U)
+#define CAN_ID_YAW_DATA (0x310U)
+#define CAN_DLC_YAW_DATA (2U)
+#define CAN_PERIOD_YAW_DATA_MS (50U)
+#define CAN_ID_HEARTBEAT_GW (0x700U)
+#define CAN_DLC_HEARTBEAT_GW (1U)
+#define CAN_PERIOD_HEARTBEAT_GW_MS (200U)
+#define CAN_ID_HEARTBEAT_ECU (0x701U)
+#define CAN_DLC_HEARTBEAT_ECU (1U)
+#define CAN_PERIOD_HEARTBEAT_ECU_MS (200U)
+#define CAN_ID_HEARTBEAT_ADAS (0x702U)
+#define CAN_DLC_HEARTBEAT_ADAS (1U)
+#define CAN_PERIOD_HEARTBEAT_ADAS_MS (200U)
+#define CAN_ID_HEARTBEAT_BCM (0x703U)
+#define CAN_DLC_HEARTBEAT_BCM (1U)
+#define CAN_PERIOD_HEARTBEAT_BCM_MS (200U)
+static inline int8_t can_get_i8(uint8_t u) {
+    return (int8_t)(u <= 127U ? (int16_t)u : (int16_t)u - 256);
+}
+static inline uint16_t can_get_u16_le(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+static inline int16_t can_get_i16_le(const uint8_t *p) {
+    uint16_t u = can_get_u16_le(p);
+    return (int16_t)(u <= 32767U ? (int32_t)u : (int32_t)u - 65536);
+}
 
-/* =========================================================================
- * 1. DANH SACH CAN ID (11-BIT STANDARD ID - 500 KBPS)
- * ========================================================================= */
-#define CAN_ID_CRASH_EVENT          (0x020U) /* Node 4 -> All: Va cham khan cap (DLC: 2) */
-#define CAN_ID_AEB_TRIGGER          (0x050U) /* Node 3 -> Node 2: Phanh khan AEB (DLC: 2) */
-#define CAN_ID_MANUAL_CONTROL       (0x100U) /* Node 1 -> Node 2: Lai tay vi sai (DLC: 3, 50ms) */
-#define CAN_ID_AUTO_MODE_CMD        (0x120U) /* Node 1 -> Node 2: Chuyen mode lai (DLC: 2) */
-#define CAN_ID_CRUISE_SET           (0x130U) /* Node 1 -> Node 2: Cai dat Cruise (DLC: 2) */
-#define CAN_ID_ODOMETRY_SPEED       (0x200U) /* Node 2 -> All: Van toc & quang duong (DLC: 4, 50ms) */
-#define CAN_ID_DISTANCE_OBSTACLE    (0x250U) /* Node 3 -> All: Khoang cach 3 ToF (DLC: 3, 100ms) */
-#define CAN_ID_INCLINE_DATA         (0x300U) /* Node 4 -> Node 2: Goc doc Pitch (DLC: 2, 50ms) */
-#define CAN_ID_BATTERY_STATUS       (0x350U) /* Node 4 -> All: Dien ap & % Pin (DLC: 2, 500ms) */
-#define CAN_ID_HEARTBEAT_GW         (0x700U) /* Node 1 Heartbeat (DLC: 1, 200ms) */
-#define CAN_ID_HEARTBEAT_ECU        (0x701U) /* Node 2 Heartbeat (DLC: 1, 200ms) */
-#define CAN_ID_HEARTBEAT_ADAS       (0x702U) /* Node 3 Heartbeat (DLC: 1, 200ms) */
-#define CAN_ID_HEARTBEAT_BCM        (0x703U) /* Node 4 Heartbeat (DLC: 1, 200ms) */
-
-/* =========================================================================
- * 2. CAC HANG SO & ENUM DUNG CHUNG
- * ========================================================================= */
-#define CAN_CRASH_MAGIC_FLAG        (0xAAU)
-
-typedef enum {
-    DRIVE_DIR_STOP    = 0U,
-    DRIVE_DIR_FORWARD = 1U,
-    DRIVE_DIR_REVERSE = 2U
-} drive_direction_t;
-
-typedef enum {
-    DRIVE_MODE_MANUAL   = 0U,
-    DRIVE_MODE_CRUISE   = 1U,
-    DRIVE_MODE_AUTO_MAP = 2U
-} drive_mode_t;
-
-typedef enum {
-    NODE_STATUS_OK        = 0x00U,
-    NODE_STATUS_PERIPH_ER = 0x01U
-} node_hb_status_t;
-
-/* =========================================================================
- * 3. STRUCT DU LIEU UNG DUNG CHO TUNG BAN TIN
- * ========================================================================= */
-typedef struct {
-    uint8_t crash_flag;         /* 0xAA: Phat hien va cham manh */
-    uint8_t peak_accel_01g;     /* Gia toc dinh (don vi 0.1g, vd: 25 = 2.5g) */
-} can_msg_crash_t;
-
-typedef struct {
-    uint8_t brake_active;       /* 0x01: Phanh khan cap, 0x00: Nha phanh */
-    uint8_t min_distance_cm;    /* Khoang cach vat can gan nhat (cm) */
-} can_msg_aeb_t;
-
-typedef struct {
-    uint8_t speed_pct;          /* 0 .. 100% */
-    int8_t  steer_pct;          /* -100 (Trai) .. +100 (Phai) */
-    uint8_t direction;          /* drive_direction_t */
-} can_msg_manual_t;
-
-typedef struct {
-    uint8_t mode;               /* drive_mode_t */
-    uint8_t route_id;           /* ID lo trinh Map ao (1, 2, ...) */
-} can_msg_mode_t;
-
-typedef struct {
-    uint8_t target_speed_cms;   /* Van toc muc tieu (cm/s) */
-    uint8_t enable;             /* 1: Bat, 0: Tat */
-} can_msg_cruise_t;
-
-typedef struct {
-    int16_t  avg_speed_cms;     /* Van toc trung binh thuc te (cm/s) */
-    uint16_t total_dist_cm;     /* Tong quang duong tich luy (cm) */
-} can_msg_odometry_t;
-
-typedef struct {
-    uint8_t front_cm;
-    uint8_t left_cm;
-    uint8_t right_cm;
-} can_msg_obstacle_t;
-
-typedef struct {
-    int16_t pitch_deg_x10;      /* Goc doc x10 (vd: +150 = +15.0 do) */
-} can_msg_incline_t;
-
-typedef struct {
-    uint8_t voltage_01v;        /* Dien ap x10 (vd: 118 = 11.8V) */
-    uint8_t soc_pct;            /* Phan tram pin 0 .. 100% */
-} can_msg_battery_t;
-
-#endif /* CAN_MESSAGES_H_ */
+#endif
