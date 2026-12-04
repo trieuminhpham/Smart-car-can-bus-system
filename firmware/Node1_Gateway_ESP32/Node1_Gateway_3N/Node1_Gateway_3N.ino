@@ -71,8 +71,8 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.4rem .2
 <label><span>Lái tối đa</span><input id="smax" type="range" min="0" max="100" value="70"><b id="smaxv">70</b></label>
 <label><span>Kiểu tay cầm</span><select id="map"><option value="two">Cần trái lái · cần phải ga</option>
 <option value="one">Một cần trái (lái + ga)</option><option value="trig">Cần trái lái · RT tiến / LT lùi</option></select></label>
-<p class="help"><b>Bàn phím:</b> W/S hoặc ↑/↓ ga · A/D hoặc ←/→ lái · giữ Space phanh về 0 · R ARM · Esc STOP<br>
-<b>Tay cầm:</b> A ARM · giữ B phanh về 0 · Back STOP · Start nhận quyền · LB/RB giảm/tăng ga tối đa</p></section>
+<p class="help"><b>Bàn phím:</b> W/S hoặc ↑/↓ ga · A/D hoặc ←/→ lái · giữ Space phanh về 0 · R nhận quyền + ARM · Esc STOP<br>
+<b>Tay cầm:</b> A nhận quyền + ARM · giữ B phanh về 0 · Back STOP · Start nhận quyền · LB/RB giảm/tăng ga tối đa</p></section>
 <section class="wide"><h2>Trạng thái xe</h2><table><tbody>
 <tr><th>ECU · 0x210</th><td id="ecu">—</td></tr><tr><th>Lý do dừng</th><td id="why">—</td></tr>
 <tr><th>Token ECU / Gateway</th><td id="tokens">—</td></tr><tr><th>Heartbeat N2 / N3</th><td id="hb">—</td></tr>
@@ -114,7 +114,17 @@ function doTake(){if(el('take').disabled)return;action(async()=>{const epoch=vie
  if(epoch!==viewEpoch||document.hidden){await post('control/release',{},j.sid);return {note:'Đã nhả quyền'}}
  sid=j.sid;return j})}
 function doArm(){if(!el('arm').disabled)action(()=>post('control/arm',{token:state.token}))}
-async function doStop(){try{const j=await post('stop');el('msg').textContent=j.note}catch(e){el('msg').textContent=e.message}}
+// One-button ARM (gamepad A / key R): take control if needed, then ARM as soon as the gateway allows it.
+let armWish=0,wasDriving=false,lastPad=null;
+function wantArm(){if(driving())return;armWish=performance.now()+4000;el('msg').textContent='Đang nhận quyền và ARM…';if(!sid)doTake()}
+function armStep(now){
+ if(!armWish)return;
+ if(driving()){armWish=0;return}
+ if(now>armWish){armWish=0;el('msg').textContent='Chưa ARM được: '+(state?state.message:'mất kết nối');return}
+ if(!busy&&!el('arm').disabled){armWish=0;doArm()}
+}
+function rumble(ms,strong){try{lastPad?.vibrationActuator?.playEffect('dual-rumble',{duration:ms,strongMagnitude:strong,weakMagnitude:.6})}catch{}}
+async function doStop(){armWish=0;try{const j=await post('stop');el('msg').textContent=j.note}catch(e){el('msg').textContent=e.message}}
 el('take').onclick=doTake;el('arm').onclick=doArm;el('stop').onclick=doStop;
 el('release').onclick=()=>action(async()=>{const j=await post('control/release');sid='';return j});
 
@@ -124,7 +134,7 @@ addEventListener('keydown',e=>{
  const k=e.key.toLowerCase();
  if(k==='escape'){doStop();return}
  if(e.target.closest('input,select,textarea,button')&&k!==' '&&!KEY[k])return;
- if(KEY[k]){keys.add(KEY[k]);e.preventDefault()}else if(k==='r'&&!e.repeat)doArm();
+ if(KEY[k]){keys.add(KEY[k]);e.preventDefault()}else if(k==='r'&&!e.repeat)wantArm();
 });
 addEventListener('keyup',e=>keys.delete(KEY[e.key.toLowerCase()]));
 addEventListener('blur',()=>{keys.clear();pad=null});
@@ -147,10 +157,11 @@ let prevBtn=[];
 function readGamepad(){
  if(!navigator.getGamepads)return {err:true};
  const g=[...navigator.getGamepads()].find(p=>p&&p.connected);
- if(!g){prevBtn=[];return null}
+ if(!g){prevBtn=[];lastPad=null;return null}
+ lastPad=g;
  const ax=i=>g.axes[i]||0,bv=i=>g.buttons[i]?g.buttons[i].value:0,pr=g.buttons.map(b=>b.pressed);
  const edge=i=>pr[i]&&!prevBtn[i];
- if(edge(0))doArm();if(edge(8))doStop();if(edge(9)&&!sid)doTake();if(edge(4))bump(-5);if(edge(5))bump(5);
+ if(edge(0))wantArm();if(edge(8))doStop();if(edge(9)&&!sid)doTake();if(edge(4))bump(-5);if(edge(5))bump(5);
  prevBtn=pr;
  let t,s;const mode=el('map').value;
  if(mode==='one'){const[x,y]=dz2(ax(0),ax(1));s=x;t=-y}
@@ -194,13 +205,15 @@ function frame(now){
  if(g&&g.active){cmd=g;src='Tay cầm'}else if(pad){cmd=pad;src='Chạm / chuột'}else if(kb.t||kb.s||tt||ts){cmd=kb;src='Bàn phím'}
  if(keys.has(' ')||(g&&g.brake)){cmd={t:0,s:0};kb.t=0;src='Phanh'}
  const w=drive(now);
+ armStep(now);
+ if(ok!==wasDriving){wasDriving=ok;ok?rumble(180,.8):rumble(400,.3)}
  // Draw
  el('knob').style.left=(39+cmd.s*39)+'%';el('knob').style.top=(39-cmd.t*39)+'%';
  padEl.className=!ok?'off':cmd.t<0?'rev':'';
  const f=el('thr');f.style.height=Math.abs(cmd.t)*50+'%';f.style.top=cmd.t>=0?(50-cmd.t*50)+'%':'50%';
  f.style.background=cmd.t<0?'var(--rev)':'var(--acc)';
  el('rv').textContent=w.v+'%';el('rs').textContent=w.s;el('rd').textContent=['Dừng','Tiến','Lùi'][w.d];
- el('drv').textContent=!mine()?'Nhận quyền rồi ARM để lái':!ok?'Chưa ARM, lệnh lái chưa được gửi':lock?'Khóa đảo chiều: về 0 rồi mới đổi hướng':'Đang lái · gửi lệnh mỗi 100 ms';
+ el('drv').textContent=armWish?'Đang chờ ECU cho phép ARM…':!mine()?'Nhấn A (tay cầm) hoặc R để nhận quyền và ARM':!ok?'Chưa ARM, lệnh lái chưa được gửi':lock?'Khóa đảo chiều: về 0 rồi mới đổi hướng':'Đang lái · gửi lệnh mỗi 100 ms';
  for(const k of document.querySelectorAll('kbd'))k.classList.toggle('on',keys.has(k.dataset.k));
  const gp=el('gp');
  if(g&&g.err){gp.className='chip bad';gp.textContent='Trình duyệt chặn Gamepad API, dùng Chrome/Edge'}
