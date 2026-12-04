@@ -3,8 +3,14 @@
  * CAN 500 kbit/s, standard 11-bit: GPIO9 TXD, GPIO8 RXD (3.3 V logic).
  * Node 2: S32K144 with the three-node Manual ecu.c. Node 3: ADAS ToF.
  * Lease timeout 1000 ms. Manual command every 50 ms. Heartbeat every 200 ms.
+ * Web drive watchdog: while moving, the browser must resend /api/manual at
+ * least every 400 ms (it sends every 100 ms), otherwise PWM/direction go to 0.
  * TJA1050: level-shift its 5 V RXD output before connecting to ESP32-S3.
  * The ECU limits each wheel to 100% and decides whether motion is permitted.
+ *
+ * Web UI: keyboard (W/A/S/D or arrows), touch/mouse pad, or an Xbox 360
+ * controller through the browser Gamepad API (use Chrome or Edge; Firefox
+ * only exposes gamepads on https pages).
  */
 #include <Arduino.h>
 #include <WiFi.h>
@@ -21,35 +27,66 @@ static const char *AP_SSID = "SmartCar-GW";
 static const char *AP_PASS = "smartcar123";
 
 static const char PAGE[] PROGMEM = R"HTML(<!doctype html><html lang="vi"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>PTMCAN · Manual</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>PTMCAN · Lái tay</title>
 <style>
-*{box-sizing:border-box}body{font:16px system-ui,sans-serif;color:#182e38;background:#eef3f4;max-width:48rem;margin:1.5rem auto;padding:0 1rem}
-section{background:white;padding:1rem;margin:1rem 0;border-radius:10px}h1,h2{margin:.2rem 0 .7rem}h2{font-size:1.1rem}
-button,input,select{font:inherit;padding:.55rem;margin:.25rem .15rem}button{cursor:pointer}button:disabled{cursor:default}
-#stop{background:#a32422;color:white;border:0;font-weight:bold}output{display:block;margin:.55rem 0}label{display:inline-block}input{width:5rem}
-table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.35rem;border-bottom:1px solid #ddd}
-</style><h1>PTMCAN · Manual</h1>
-<section><h2>Điều khiển</h2><button id="take">Nhận quyền</button><button id="release">Nhả quyền</button>
-<button id="arm">ARM</button><button id="stop">STOP tất cả</button><output id="permit">Đang kết nối…</output>
-<label>PWM % <input id="v" type="number" min="0" max="100" value="10"></label>
-<label>Lái <input id="s" type="number" min="-100" max="100" value="0"></label>
-<button id="forward">Tiến</button><button id="reverse">Lùi</button><button id="neutral">Dừng (giữ ARM)</button>
-<output id="msg" aria-live="polite"></output></section>
-<section><h2>Trạng thái xe</h2><table><tbody>
+:root{--bg:#0f1a20;--card:#17262e;--line:#284049;--ink:#e6f0f2;--mute:#8aa4ad;--acc:#3cc6a8;--rev:#f0a53c;--bad:#e5484d}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:64rem;margin:0 auto;padding:1rem;display:grid;gap:1rem;grid-template-columns:1fr}
+@media(min-width:860px){main{grid-template-columns:1.2fr 1fr}.wide{grid-column:1/-1}}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1rem}
+h1{font-size:1.2rem;margin:0}h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);margin:0 0 .8rem}
+header{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}header h1{margin-right:auto}
+button{font:inherit;padding:.6rem .9rem;border-radius:9px;border:1px solid var(--line);background:#20343d;color:var(--ink);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}#arm{background:#1f5b4c;border-color:#2c7f6a}
+#stop{background:var(--bad);border:0;font-weight:700;padding:.6rem 1.2rem}
+.chip{display:inline-block;padding:.2rem .65rem;border-radius:99px;background:#20343d;color:var(--mute);font-size:.85rem;margin:.1rem 0}
+.chip.on{background:#1f5b4c;color:#bff3e3}.chip.warn{background:#5a3d16;color:#ffd9a0}.chip.bad{background:#5c1f22;color:#ffc4c6}
+.drive{display:grid;grid-template-columns:1fr auto;gap:1rem;align-items:center}
+#pad{position:relative;aspect-ratio:1;max-width:320px;width:100%;margin:auto;border-radius:50%;background:radial-gradient(circle,#1d3039 0 60%,#152229 100%);border:2px solid var(--line);touch-action:none;cursor:grab;user-select:none}
+#pad::before,#pad::after{content:"";position:absolute;background:var(--line)}
+#pad::before{left:50%;top:8%;bottom:8%;width:1px}#pad::after{top:50%;left:8%;right:8%;height:1px}
+#knob{position:absolute;width:22%;height:22%;left:39%;top:39%;border-radius:50%;background:var(--acc);box-shadow:0 0 18px #3cc6a880}
+#pad.rev #knob{background:var(--rev);box-shadow:0 0 18px #f0a53c80}#pad.off #knob{background:#56707a;box-shadow:none}
+.bar{width:26px;height:240px;border-radius:8px;background:#122027;border:1px solid var(--line);position:relative;overflow:hidden}
+#thr{position:absolute;left:0;right:0;background:var(--acc)}.bar::after{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--mute)}
+.read{display:flex;justify-content:space-between;margin:.9rem 0 .2rem;font-variant-numeric:tabular-nums;color:var(--mute)}
+.read b{display:block;font-size:1.5rem;color:var(--ink)}
+.keys{display:grid;grid-template-columns:repeat(3,2.4rem);gap:.3rem;justify-content:center;margin-top:.7rem}
+kbd{display:grid;place-items:center;height:2.4rem;border-radius:7px;border:1px solid var(--line);background:#122027;font:600 .9rem system-ui}
+kbd.on{background:var(--acc);color:#062019}
+label{display:flex;align-items:center;gap:.6rem;margin:.6rem 0}label span:first-child{width:6.5rem;color:var(--mute)}
+input[type=range]{flex:1;accent-color:var(--acc)}select{flex:1;font:inherit;background:#122027;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:.4rem}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.4rem .2rem;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:500}
+.help{color:var(--mute);font-size:.85rem;line-height:1.6;margin:.8rem 0 0}output{display:block;margin-top:.5rem;color:var(--mute)}#drv{text-align:center}
+</style><main>
+<section class="wide"><header><h1>PTMCAN · Lái tay</h1><button id="take">Nhận quyền</button><button id="release">Nhả quyền</button>
+<button id="arm">ARM</button><button id="stop">STOP tất cả</button></header>
+<output id="permit">Đang kết nối…</output><output id="msg" aria-live="polite"></output></section>
+<section><h2>Lái</h2><div class="drive"><div id="pad" class="off"><div id="knob"></div></div><div class="bar"><div id="thr"></div></div></div>
+<div class="read"><span>Ga<b id="rv">0%</b></span><span>Lái<b id="rs">0</b></span><span>Hướng<b id="rd">—</b></span></div>
+<output id="drv">—</output>
+<div class="keys"><span></span><kbd data-k="w">W</kbd><span></span><kbd data-k="a">A</kbd><kbd data-k="s">S</kbd><kbd data-k="d">D</kbd></div></section>
+<section><h2>Thiết lập</h2><span id="gp" class="chip">Chưa thấy tay cầm</span> <span id="src" class="chip">Nguồn: —</span>
+<label><span>Ga tối đa</span><input id="vmax" type="range" min="0" max="100" value="30"><b id="vmaxv">30%</b></label>
+<label><span>Lái tối đa</span><input id="smax" type="range" min="0" max="100" value="70"><b id="smaxv">70</b></label>
+<label><span>Kiểu tay cầm</span><select id="map"><option value="two">Cần trái lái · cần phải ga</option>
+<option value="one">Một cần trái (lái + ga)</option><option value="trig">Cần trái lái · RT tiến / LT lùi</option></select></label>
+<p class="help"><b>Bàn phím:</b> W/S hoặc ↑/↓ ga · A/D hoặc ←/→ lái · giữ Space phanh về 0 · R ARM · Esc STOP<br>
+<b>Tay cầm:</b> A ARM · giữ B phanh về 0 · Back STOP · Start nhận quyền · LB/RB giảm/tăng ga tối đa</p></section>
+<section class="wide"><h2>Trạng thái xe</h2><table><tbody>
 <tr><th>ECU · 0x210</th><td id="ecu">—</td></tr><tr><th>Lý do dừng</th><td id="why">—</td></tr>
 <tr><th>Token ECU / Gateway</th><td id="tokens">—</td></tr><tr><th>Heartbeat N2 / N3</th><td id="hb">—</td></tr>
 <tr><th>ToF trước / trái / phải</th><td id="tof">—</td></tr><tr><th>AEB trước</th><td id="aeb">—</td></tr>
 <tr><th>Encoder / vận tốc</th><td id="speed">—</td></tr><tr><th>CAN</th><td id="bus">—</td></tr>
-</tbody></table></section><script>
+</tbody></table></section></main><script>
 const el=id=>document.getElementById(id);
 const states=['INIT','IDLE','RUN','AEB','FAILSAFE','CRASH'];
 const reasons=['Đang chạy','Va chạm','Lỗi phần cứng / CAN','Đã STOP / chưa ARM','Heartbeat lỗi','ToF thiếu hoặc lỗi','Vật cản / AEB','Timeout Manual','Cảm biến chuyển động','PWM hoặc hướng bằng 0','Khóa đảo chiều','Mode / lệnh không hợp lệ'];
 let sid='',state=null,busy=false,lastPoll=0,viewEpoch=0;
+const live=()=>!!state&&Date.now()-lastPoll<800,mine=()=>!!sid&&live()&&state.lease,driving=()=>mine()&&state.canDrive;
 function buttons(){
- const live=state&&Date.now()-lastPoll<800, mine=!!sid&&live&&state.lease;
- el('take').disabled=!!sid||!live||state.lease;el('release').disabled=!sid;
- el('arm').disabled=busy||!mine||!state.canArm;
- for(const id of ['forward','reverse','neutral'])el(id).disabled=busy||!mine||!state.canDrive;
+ el('take').disabled=!!sid||!live()||state.lease;el('release').disabled=!sid;
+ el('arm').disabled=busy||!mine()||!state.canArm;
 }
 function render(j){
  state=j;lastPoll=Date.now();
@@ -73,22 +110,116 @@ async function action(fn){
  try{const j=await fn();el('msg').textContent=j.note||'Đã gửi'}catch(e){el('msg').textContent=e.message}
  finally{busy=false;buttons()}
 }
-el('take').onclick=()=>action(async()=>{const epoch=viewEpoch,j=await post('control/acquire');
+function doTake(){if(el('take').disabled)return;action(async()=>{const epoch=viewEpoch,j=await post('control/acquire');
  if(epoch!==viewEpoch||document.hidden){await post('control/release',{},j.sid);return {note:'Đã nhả quyền'}}
- sid=j.sid;return j});
+ sid=j.sid;return j})}
+function doArm(){if(!el('arm').disabled)action(()=>post('control/arm',{token:state.token}))}
+async function doStop(){try{const j=await post('stop');el('msg').textContent=j.note}catch(e){el('msg').textContent=e.message}}
+el('take').onclick=doTake;el('arm').onclick=doArm;el('stop').onclick=doStop;
 el('release').onclick=()=>action(async()=>{const j=await post('control/release');sid='';return j});
-el('arm').onclick=()=>action(()=>post('control/arm',{token:state.token}));
-el('stop').onclick=async()=>{try{const j=await post('stop');el('msg').textContent=j.note}catch(e){el('msg').textContent=e.message}};
-for(const [id,d] of [['forward',1],['reverse',2],['neutral',0]])el(id).onclick=()=>action(()=>
- post('manual',{v:d?el('v').value:0,s:d?el('s').value:0,d,token:state.token}));
+
+// ---------- Input: keyboard, touch/mouse pad, gamepad ----------
+const keys=new Set(),KEY={w:'w',arrowup:'w',s:'s',arrowdown:'s',a:'a',arrowleft:'a',d:'d',arrowright:'d',' ':' '};
+addEventListener('keydown',e=>{
+ const k=e.key.toLowerCase();
+ if(k==='escape'){doStop();return}
+ if(e.target.closest('input,select,textarea,button')&&k!==' '&&!KEY[k])return;
+ if(KEY[k]){keys.add(KEY[k]);e.preventDefault()}else if(k==='r'&&!e.repeat)doArm();
+});
+addEventListener('keyup',e=>keys.delete(KEY[e.key.toLowerCase()]));
+addEventListener('blur',()=>{keys.clear();pad=null});
+for(const id of ['vmax','smax','map'])el(id).addEventListener('change',e=>e.target.blur());
+function labels(){el('vmaxv').textContent=el('vmax').value+'%';el('smaxv').textContent=el('smax').value}
+el('vmax').oninput=el('smax').oninput=labels;
+function bump(n){el('vmax').value=Math.max(0,Math.min(100,+el('vmax').value+n));labels()}
+
+let pad=null;const padEl=el('pad');
+function padAt(e){const r=padEl.getBoundingClientRect();let x=(e.clientX-r.left)/r.width*2-1,y=(e.clientY-r.top)/r.height*2-1;
+ const m=Math.hypot(x,y);if(m>1){x/=m;y/=m}pad={t:-y,s:x}}
+padEl.onpointerdown=e=>{padEl.setPointerCapture(e.pointerId);padAt(e)};
+padEl.onpointermove=e=>{if(pad)padAt(e)};
+padEl.onpointerup=padEl.onpointercancel=()=>{pad=null};
+
+const DZ=.15,curve=x=>.35*x+.65*x*x*x;
+const dz1=x=>{const a=Math.abs(x);return a<DZ?0:Math.sign(x)*Math.min(1,(a-DZ)/(1-DZ))};
+function dz2(x,y){const m=Math.hypot(x,y);if(m<DZ)return[0,0];const k=Math.min(1,(m-DZ)/(1-DZ))/m;return[x*k,y*k]}
+let prevBtn=[];
+function readGamepad(){
+ if(!navigator.getGamepads)return {err:true};
+ const g=[...navigator.getGamepads()].find(p=>p&&p.connected);
+ if(!g){prevBtn=[];return null}
+ const ax=i=>g.axes[i]||0,bv=i=>g.buttons[i]?g.buttons[i].value:0,pr=g.buttons.map(b=>b.pressed);
+ const edge=i=>pr[i]&&!prevBtn[i];
+ if(edge(0))doArm();if(edge(8))doStop();if(edge(9)&&!sid)doTake();if(edge(4))bump(-5);if(edge(5))bump(5);
+ prevBtn=pr;
+ let t,s;const mode=el('map').value;
+ if(mode==='one'){const[x,y]=dz2(ax(0),ax(1));s=x;t=-y}
+ else{s=dz1(ax(0));t=mode==='two'?-dz1(ax(3)):bv(7)-bv(6);if(mode==='trig'&&Math.abs(t)<.06)t=0}
+ return {name:g.id,std:g.mapping==='standard',t:curve(t),s:curve(s),brake:!!pr[1],active:!!(t||s)};
+}
+const approach=(x,to,up,down,dt)=>{const r=(to===0||to*x<0?down:up)*dt;return x<to?Math.min(to,x+r):Math.max(to,x-r)};
+
+// ---------- Drive command sender ----------
+const REV_GAP=300;
+let kb={t:0,s:0},cmd={t:0,s:0},sent=null,sentAt=0,inflight=false,curDir=0,prevDir=0,zeroAt=0,lock=false;
+function target(now){
+ const max=+el('vmax').value,smax=+el('smax').value;
+ let v=Math.round(Math.abs(cmd.t)*max),d=v?(cmd.t>0?1:2):0;
+ lock=false;
+ // Never jump straight from forward to reverse: send neutral and wait first.
+ if(d&&prevDir&&d!==prevDir&&(curDir||now-zeroAt<REV_GAP)){d=0;lock=true}
+ return d?{v,s:Math.round(cmd.s*smax),d}:{v:0,s:0,d:0};
+}
+function drive(now){
+ const w=target(now);
+ if(!driving()){sent=null;curDir=prevDir=0;return w}
+ const same=sent&&sent.v===w.v&&sent.s===w.s&&sent.d===w.d;
+ // While moving, resend every 100 ms: the gateway zeroes PWM after 400 ms without a command.
+ if(inflight||now-sentAt<50||(same&&!(w.d&&now-sentAt>=100)))return w;
+ inflight=true;sent=w;sentAt=now;
+ post('manual',{v:w.v,s:w.s,d:w.d,token:state.token})
+  .then(()=>{if(w.d!==curDir){if(w.d)prevDir=w.d;else zeroAt=performance.now();curDir=w.d}})
+  .catch(e=>{sent=null;el('msg').textContent='Lệnh lái: '+e.message})
+  .finally(()=>{inflight=false});
+ return w;
+}
+
+let lastFrame=performance.now();
+function frame(now){
+ const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;
+ const g=readGamepad(),ok=driving();
+ const tt=(keys.has('w')?1:0)-(keys.has('s')?1:0),ts=(keys.has('d')?1:0)-(keys.has('a')?1:0);
+ kb.t=ok?approach(kb.t,tt,1.2,3,dt):0;kb.s=ok?approach(kb.s,ts,3,5,dt):0;
+ let src='—';cmd={t:0,s:0};
+ if(g&&g.active){cmd=g;src='Tay cầm'}else if(pad){cmd=pad;src='Chạm / chuột'}else if(kb.t||kb.s||tt||ts){cmd=kb;src='Bàn phím'}
+ if(keys.has(' ')||(g&&g.brake)){cmd={t:0,s:0};kb.t=0;src='Phanh'}
+ const w=drive(now);
+ // Draw
+ el('knob').style.left=(39+cmd.s*39)+'%';el('knob').style.top=(39-cmd.t*39)+'%';
+ padEl.className=!ok?'off':cmd.t<0?'rev':'';
+ const f=el('thr');f.style.height=Math.abs(cmd.t)*50+'%';f.style.top=cmd.t>=0?(50-cmd.t*50)+'%':'50%';
+ f.style.background=cmd.t<0?'var(--rev)':'var(--acc)';
+ el('rv').textContent=w.v+'%';el('rs').textContent=w.s;el('rd').textContent=['Dừng','Tiến','Lùi'][w.d];
+ el('drv').textContent=!mine()?'Nhận quyền rồi ARM để lái':!ok?'Chưa ARM, lệnh lái chưa được gửi':lock?'Khóa đảo chiều: về 0 rồi mới đổi hướng':'Đang lái · gửi lệnh mỗi 100 ms';
+ for(const k of document.querySelectorAll('kbd'))k.classList.toggle('on',keys.has(k.dataset.k));
+ const gp=el('gp');
+ if(g&&g.err){gp.className='chip bad';gp.textContent='Trình duyệt chặn Gamepad API, dùng Chrome/Edge'}
+ else if(g){gp.className=g.std?'chip on':'chip warn';gp.textContent=(g.std?'🎮 ':'⚠ Mapping lạ: ')+g.name.slice(0,32)}
+ else{gp.className='chip';gp.textContent='Cắm tay cầm rồi nhấn một nút'}
+ el('src').textContent='Nguồn: '+src;
+ requestAnimationFrame(frame);
+}
+addEventListener('gamepaddisconnected',()=>{prevBtn=[];el('msg').textContent='Tay cầm đã ngắt, lệnh về 0'});
+
 async function poll(){
  try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error();render(await r.json())}
  catch{state=null;el('permit').textContent='Mất kết nối Gateway';buttons()}setTimeout(poll,200)
 }
-async function keep(){try{if(sid&&!document.hidden&&Date.now()-lastPoll<800)await post('control/keepalive')}catch(e){el('msg').textContent=e.message}setTimeout(keep,200)}
-function leave(){viewEpoch++;if(!sid)return;const old=sid;sid='';buttons();post('control/release',{},old,true).catch(()=>{})}
+// Manual commands also refresh the lease, so skip the keepalive while driving.
+async function keep(){try{if(sid&&!document.hidden&&live()&&performance.now()-sentAt>150)await post('control/keepalive')}catch(e){el('msg').textContent=e.message}setTimeout(keep,200)}
+function leave(){viewEpoch++;keys.clear();pad=null;if(!sid)return;const old=sid;sid='';buttons();post('control/release',{},old,true).catch(()=>{})}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)leave()});window.addEventListener('pagehide',leave);
-buttons();poll();keep();setInterval(buttons,250);
+labels();buttons();poll();keep();setInterval(buttons,250);requestAnimationFrame(frame);
 </script></html>)HTML";
 
 class Gateway {
@@ -175,11 +306,11 @@ private:
                AWAIT_ARM,
                DRIVING };
   Phase phase = DISARMED;
-  static constexpr uint32_t LEASE_MS = 1000, STATUS_MS = 300, TOF_MS = 300, HB_MS = 500;
+  static constexpr uint32_t LEASE_MS = 1000, STATUS_MS = 300, TOF_MS = 300, HB_MS = 500, CMD_MS = 400;
   const char *headers[1] = { "X-SmartCar" };
   bool ap = false, installed = false, online = false, crash = false, stopAck = false;
   char sid[33]{};
-  uint32_t leaseAt = 0, phaseAt = 0, neutralAt = 0, rxCount = 0, txCount = 0;
+  uint32_t leaseAt = 0, phaseAt = 0, neutralAt = 0, cmdAt = 0, rxCount = 0, txCount = 0;
   uint8_t token = 0, stops = 0, pwm = 0, dir = 0;
   int8_t steer = 0;
   bool modeSent = false, neutralSent = false, manualDirty = false;
@@ -306,7 +437,16 @@ private:
         resetStop(why);
         return;
       }
-      if (phase != DRIVING && now - phaseAt > 1000) resetStop("ARM hết hạn, đã yêu cầu STOP");
+      if (phase != DRIVING && now - phaseAt > 1000) {
+        resetStop("ARM hết hạn, đã yêu cầu STOP");
+      } else if (phase == DRIVING && (pwm || dir) && int32_t(now - cmdAt) > int32_t(CMD_MS)) {
+        // Continuous web control: a stalled browser or gamepad must not keep
+        // the last speed. Go to neutral but stay ARMed.
+        pwm = dir = 0;
+        steer = 0;
+        manualDirty = true;
+        event = "Mất lệnh lái liên tục từ web, đã về 0";
+      }
     }
   }
 
@@ -496,6 +636,7 @@ private:
     steer = s;
     dir = d;
     manualDirty = true;
+    cmdAt = leaseAt = millis();  // a drive command also proves the page is alive
     ok(200, "Đã nhận lệnh Manual");
   }
   String value(bool valid, int v) const {
