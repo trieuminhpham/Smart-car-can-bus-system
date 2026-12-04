@@ -58,21 +58,42 @@ label{display:flex;align-items:center;gap:.6rem;margin:.6rem 0}label span:first-
 input[type=range]{flex:1;accent-color:var(--acc)}select{flex:1;font:inherit;background:#122027;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:.4rem}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.4rem .2rem;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:500}
 .help{color:var(--mute);font-size:.85rem;line-height:1.6;margin:.8rem 0 0}output{display:block;margin-top:.5rem;color:var(--mute)}#drv{text-align:center}
+.tabs{display:flex;gap:.4rem;margin-top:.9rem}.tab.on{background:var(--acc);color:#062019;border-color:var(--acc);font-weight:600}
+.route{display:grid;gap:1.2rem}@media(min-width:860px){.route{grid-template-columns:auto 1fr}}
+#grid{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;width:min(100%,440px);touch-action:manipulation}
+#grid button{aspect-ratio:1;padding:0;border-radius:5px;font-size:.85rem;font-weight:700;background:#122027}
+#grid .p{background:#24506a}#grid .st{background:#1f5b4c}#grid .en{background:#8a2a2e}#grid .cur{outline:3px solid var(--rev);outline-offset:-3px}
+.row{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.7rem}#rGo{background:#1f5b4c;border-color:#2c7f6a}
+.route label span:first-child{width:9.5rem}input[type=number]{width:6.5rem;font:inherit;background:#122027;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:.4rem}
+#plan{color:var(--mute);font-size:.9rem;line-height:1.6;margin-top:.5rem}#rStat{color:var(--ink)}
 </style><main>
 <section class="wide"><header><h1>PTMCAN · Lái tay</h1><button id="take">Nhận quyền</button><button id="release">Nhả quyền</button>
 <button id="arm">ARM</button><button id="stop">STOP tất cả</button></header>
-<output id="permit">Đang kết nối…</output><output id="msg" aria-live="polite"></output></section>
-<section><h2>Lái</h2><div class="drive"><div id="pad" class="off"><div id="knob"></div></div><div class="bar"><div id="thr"></div></div></div>
+<output id="permit">Đang kết nối…</output><output id="msg" aria-live="polite"></output>
+<nav class="tabs"><button class="tab on" data-t="drive">Lái tay</button><button class="tab" data-t="route">Lộ trình 10×10</button></nav></section>
+<section data-tab="drive"><h2>Lái</h2><div class="drive"><div id="pad" class="off"><div id="knob"></div></div><div class="bar"><div id="thr"></div></div></div>
 <div class="read"><span>Ga<b id="rv">0%</b></span><span>Lái<b id="rs">0</b></span><span>Hướng<b id="rd">—</b></span></div>
 <output id="drv">—</output>
 <div class="keys"><span></span><kbd data-k="w">W</kbd><span></span><kbd data-k="a">A</kbd><kbd data-k="s">S</kbd><kbd data-k="d">D</kbd></div></section>
-<section><h2>Thiết lập</h2><span id="gp" class="chip">Chưa thấy tay cầm</span> <span id="src" class="chip">Nguồn: —</span>
-<label><span>Ga tối đa</span><input id="vmax" type="range" min="0" max="100" value="30"><b id="vmaxv">30%</b></label>
+<section data-tab="drive"><h2>Thiết lập</h2><span id="gp" class="chip">Chưa thấy tay cầm</span> <span id="src" class="chip">Nguồn: —</span>
+<label><span>Ga tối đa</span><input id="vmax" type="range" min="0" max="100" value="100"><b id="vmaxv">100%</b></label>
 <label><span>Lái tối đa</span><input id="smax" type="range" min="0" max="100" value="70"><b id="smaxv">70</b></label>
 <label><span>Kiểu tay cầm</span><select id="map"><option value="two">Cần trái lái · cần phải ga</option>
 <option value="one">Một cần trái (lái + ga)</option><option value="trig">Cần trái lái · RT tiến / LT lùi</option></select></label>
 <p class="help"><b>Bàn phím:</b> W/S hoặc ↑/↓ ga · A/D hoặc ←/→ lái · giữ Space phanh về 0 · R nhận quyền + ARM · Esc STOP<br>
 <b>Tay cầm:</b> A nhận quyền + ARM · giữ B phanh về 0 · Back STOP · Start nhận quyền · LB/RB giảm/tăng ga tối đa</p></section>
+<section class="wide" data-tab="route" hidden><h2>Lộ trình trên lưới 10×10</h2><div class="route"><div>
+<div id="grid"></div><div class="row"><button id="rUndo">Hoàn tác</button><button id="rClear">Xóa</button>
+<button id="rGo">Gửi lộ trình</button><button id="rHalt">Dừng lộ trình</button></div></div><div>
+<label><span>Hướng xe lúc xuất phát</span><select id="rHead"><option value="0">↑ Lên</option><option value="1">→ Phải</option><option value="2">↓ Xuống</option><option value="3">← Trái</option></select></label>
+<label><span>Ga đi thẳng %</span><input id="rV" type="number" min="1" max="100" value="100"></label>
+<label><span>Thời gian mỗi ô (ms)</span><input id="rCell" type="number" min="200" max="20000" value="3000"></label>
+<label><span>Ga khi rẽ %</span><input id="rTV" type="number" min="1" max="100" value="60"></label>
+<label><span>Lái khi rẽ</span><input id="rTS" type="number" min="1" max="100" value="100"></label>
+<label><span>Thời gian rẽ 90° (ms)</span><input id="rTMs" type="number" min="100" max="5000" value="800"></label>
+<output id="rStat">Chạm một ô để chọn điểm xuất phát</output><div id="plan"></div>
+<p class="help">Ô đầu là xuất phát (S), mỗi ô tiếp theo phải kề cạnh ô trước, ô cuối là đích (Đ). Chạm lại ô cuối để bỏ chọn.
+Khi chạy, mọi lệnh lái tay (phím, cần, B, Space) hoặc STOP sẽ hủy lộ trình ngay.</p></div></div></section>
 <section class="wide"><h2>Trạng thái xe</h2><table><tbody>
 <tr><th>ECU · 0x210</th><td id="ecu">—</td></tr><tr><th>Lý do dừng</th><td id="why">—</td></tr>
 <tr><th>Token ECU / Gateway</th><td id="tokens">—</td></tr><tr><th>Heartbeat N2 / N3</th><td id="hb">—</td></tr>
@@ -124,7 +145,7 @@ function armStep(now){
  if(!busy&&!el('arm').disabled){armWish=0;doArm()}
 }
 function rumble(ms,strong){try{lastPad?.vibrationActuator?.playEffect('dual-rumble',{duration:ms,strongMagnitude:strong,weakMagnitude:.6})}catch{}}
-async function doStop(){armWish=0;try{const j=await post('stop');el('msg').textContent=j.note}catch(e){el('msg').textContent=e.message}}
+async function doStop(){armWish=0;haltRoute('Đã STOP, lộ trình bị hủy');try{const j=await post('stop');el('msg').textContent=j.note}catch(e){el('msg').textContent=e.message}}
 el('take').onclick=doTake;el('arm').onclick=doArm;el('stop').onclick=doStop;
 el('release').onclick=()=>action(async()=>{const j=await post('control/release');sid='';return j});
 
@@ -133,7 +154,7 @@ const keys=new Set(),KEY={w:'w',arrowup:'w',s:'s',arrowdown:'s',a:'a',arrowleft:
 addEventListener('keydown',e=>{
  const k=e.key.toLowerCase();
  if(k==='escape'){doStop();return}
- if(e.target.closest('input,select,textarea,button')&&k!==' '&&!KEY[k])return;
+ if(e.target.closest('input,select,textarea'))return;
  if(KEY[k]){keys.add(KEY[k]);e.preventDefault()}else if(k==='r'&&!e.repeat)wantArm();
 });
 addEventListener('keyup',e=>keys.delete(KEY[e.key.toLowerCase()]));
@@ -174,6 +195,7 @@ const approach=(x,to,up,down,dt)=>{const r=(to===0||to*x<0?down:up)*dt;return x<
 const REV_GAP=300;
 let kb={t:0,s:0},cmd={t:0,s:0},sent=null,sentAt=0,inflight=false,curDir=0,prevDir=0,zeroAt=0,lock=false;
 function target(now){
+ if(route.run){lock=false;return route.cmd}
  const max=+el('vmax').value,smax=+el('smax').value;
  let v=Math.round(Math.abs(cmd.t)*max),d=v?(cmd.t>0?1:2):0;
  lock=false;
@@ -204,6 +226,8 @@ function frame(now){
  let src='—';cmd={t:0,s:0};
  if(g&&g.active){cmd=g;src='Tay cầm'}else if(pad){cmd=pad;src='Chạm / chuột'}else if(kb.t||kb.s||tt||ts){cmd=kb;src='Bàn phím'}
  if(keys.has(' ')||(g&&g.brake)){cmd={t:0,s:0};kb.t=0;src='Phanh'}
+ routeStep(now,!!(g&&(g.active||g.brake))||!!pad||keys.size>0);
+ if(route.run)src='Lộ trình';
  const w=drive(now);
  armStep(now);
  if(ok!==wasDriving){wasDriving=ok;ok?rumble(180,.8):rumble(400,.3)}
@@ -213,7 +237,7 @@ function frame(now){
  const f=el('thr');f.style.height=Math.abs(cmd.t)*50+'%';f.style.top=cmd.t>=0?(50-cmd.t*50)+'%':'50%';
  f.style.background=cmd.t<0?'var(--rev)':'var(--acc)';
  el('rv').textContent=w.v+'%';el('rs').textContent=w.s;el('rd').textContent=['Dừng','Tiến','Lùi'][w.d];
- el('drv').textContent=armWish?'Đang chờ ECU cho phép ARM…':!mine()?'Nhấn A (tay cầm) hoặc R để nhận quyền và ARM':!ok?'Chưa ARM, lệnh lái chưa được gửi':lock?'Khóa đảo chiều: về 0 rồi mới đổi hướng':'Đang lái · gửi lệnh mỗi 100 ms';
+ el('drv').textContent=route.run?'Đang chạy lộ trình tự động':armWish?'Đang chờ ECU cho phép ARM…':!mine()?'Nhấn A (tay cầm) hoặc R để nhận quyền và ARM':!ok?'Chưa ARM, lệnh lái chưa được gửi':lock?'Khóa đảo chiều: về 0 rồi mới đổi hướng':'Đang lái · gửi lệnh mỗi 100 ms';
  for(const k of document.querySelectorAll('kbd'))k.classList.toggle('on',keys.has(k.dataset.k));
  const gp=el('gp');
  if(g&&g.err){gp.className='chip bad';gp.textContent='Trình duyệt chặn Gamepad API, dùng Chrome/Edge'}
@@ -224,15 +248,100 @@ function frame(now){
 }
 addEventListener('gamepaddisconnected',()=>{prevBtn=[];el('msg').textContent='Tay cầm đã ngắt, lệnh về 0'});
 
+// ---------- Tabs ----------
+for(const t of document.querySelectorAll('.tab'))t.onclick=()=>{
+ for(const x of document.querySelectorAll('.tab'))x.classList.toggle('on',x===t);
+ for(const s of document.querySelectorAll('[data-tab]'))s.hidden=s.dataset.tab!==t.dataset.t;t.blur()};
+
+// ---------- Route on a 10x10 grid ----------
+// Heading 0 up, 1 right, 2 down, 3 left. Row 0 is the top row.
+const H=[[-1,0],[0,1],[1,0],[0,-1]],ARW='↑→↓←',NEU={v:0,s:0,d:0},PAUSE_MS=400;
+const route={run:false,seg:[],i:0,t0:0,cur:null,cmd:NEU};
+let path=[],routePending=false,shownCur=null;const cells=[];
+const rc=i=>[Math.floor(i/10),i%10];
+function headOf(a,b){const[r1,c1]=rc(a),[r2,c2]=rc(b);return H.findIndex(([dr,dc])=>r1+dr===r2&&c1+dc===c2)}
+const num=(id,lo,hi)=>{const v=Math.round(+el(id).value);return isNaN(v)?lo:Math.max(lo,Math.min(hi,v))};
+const rmsg=t=>{if(el('rStat').textContent!==t)el('rStat').textContent=t};
+function pick(i){
+ if(route.run||routePending)return;
+ const last=path[path.length-1];
+ if(!path.length)path.push(i);
+ else if(i===last)path.pop();
+ else if(path.includes(i))return rmsg('Ô này đã nằm trong lộ trình');
+ else if(headOf(last,i)<0)return rmsg('Chỉ chọn được ô kề cạnh ô cuối cùng');
+ else path.push(i);
+ rmsg(path.length?path.length+' ô đã chọn':'Chạm một ô để chọn điểm xuất phát');drawGrid();
+}
+function plan(){
+ const seg=[],txt=[];let h=+el('rHead').value;
+ const goV=num('rV',1,100),cell=num('rCell',200,20000),tv=num('rTV',1,100),ts=num('rTS',1,100),tms=num('rTMs',100,5000);
+ for(let k=1;k<path.length;){
+  const need=headOf(path[k-1],path[k]),diff=(need-h+4)%4;
+  if(diff){
+   // 1 = right, 3 = left, 2 = U-turn as two right turns.
+   for(const t of diff===2?[1,1]:[diff===1?1:-1]){
+    seg.push({v:tv,s:t*ts,d:1,ms:tms,txt:t>0?'Rẽ phải':'Rẽ trái',at:k-1});seg.push({...NEU,ms:PAUSE_MS});
+   }
+   txt.push(diff===2?'Quay đầu':diff===1?'Rẽ phải':'Rẽ trái');h=need;
+  }
+  let n=0;while(k<path.length&&headOf(path[k-1],path[k])===h){n++;k++}
+  seg.push({v:goV,s:0,d:1,ms:n*cell,txt:'Đi thẳng '+n+' ô',at:k-1-n,n,cell});seg.push({...NEU,ms:PAUSE_MS});
+  txt.push('Thẳng '+n+' ô');
+ }
+ return {seg,txt,ms:seg.reduce((a,s)=>a+s.ms,0)};
+}
+function drawGrid(){
+ cells.forEach(b=>{b.className='';b.textContent=''});
+ path.forEach((i,k)=>{cells[i].className='p';cells[i].textContent=k===0?'S':k===path.length-1?'Đ':ARW[headOf(i,path[k+1])]});
+ if(path.length){cells[path[0]].className='st';if(path.length>1)cells[path[path.length-1]].className='en'}
+ if(route.run&&route.cur!=null)cells[path[route.cur]].classList.add('cur');
+ const p=path.length>1?plan():null;
+ el('plan').textContent=p?p.txt.join(' → ')+' · khoảng '+(p.ms/1000).toFixed(1)+' s':'';
+ el('rGo').disabled=path.length<2||route.run||routePending;el('rHalt').disabled=!route.run&&!routePending;
+ el('rUndo').disabled=el('rClear').disabled=!path.length||route.run||routePending;
+}
+function startRoute(){
+ if(path.length<2)return rmsg('Chọn ít nhất 2 ô');
+ route.seg=plan().seg;route.i=0;route.cur=0;
+ if(driving()){route.run=true;route.t0=performance.now()}
+ else{routePending=true;wantArm();rmsg('Đang nhận quyền và ARM, lộ trình sẽ tự chạy…')}
+ drawGrid();
+}
+function haltRoute(why){
+ if(!route.run&&!routePending)return;
+ route.run=routePending=false;route.cmd=NEU;rmsg(why);drawGrid();
+}
+function routeStep(now,manual){
+ if(routePending){
+  if(driving()){routePending=false;route.run=true;route.t0=now}
+  else if(!armWish){routePending=false;rmsg('Chưa ARM được: '+(state?state.message:'mất kết nối'));drawGrid()}
+ }
+ if(!route.run)return;
+ if(!driving())return haltRoute('Xe đã bị disarm (STOP / AEB / lỗi), lộ trình bị hủy');
+ if(manual)return haltRoute('Đã hủy lộ trình vì có lệnh lái tay');
+ let s=route.seg[route.i];
+ while(s&&now-route.t0>=s.ms){route.t0+=s.ms;s=route.seg[++route.i]}
+ if(!s){route.cur=path.length-1;return haltRoute('Đã tới đích ✔')}
+ route.cmd={v:s.v,s:s.s,d:s.d};
+ if(s.n)route.cur=s.at+Math.min(s.n,Math.floor((now-route.t0)/s.cell));else if(s.at!=null)route.cur=s.at;
+ const moves=route.seg.filter(x=>x.d).length,done=route.seg.slice(0,route.i+1).filter(x=>x.d).length;
+ rmsg(s.d?'Bước '+done+'/'+moves+': '+s.txt+' · còn '+((s.ms-(now-route.t0))/1000).toFixed(1)+' s':'Bước '+done+'/'+moves+': dừng ngắn');
+ if(route.cur!==shownCur){shownCur=route.cur;drawGrid()}
+}
+for(let i=0;i<100;i++){const b=document.createElement('button');b.type='button';b.onclick=()=>pick(i);el('grid').append(b);cells.push(b)}
+el('rUndo').onclick=()=>{path.pop();drawGrid()};el('rClear').onclick=()=>{path=[];rmsg('Chạm một ô để chọn điểm xuất phát');drawGrid()};
+el('rGo').onclick=startRoute;el('rHalt').onclick=()=>haltRoute('Đã dừng lộ trình');
+for(const id of ['rHead','rV','rCell','rTV','rTS','rTMs'])el(id).addEventListener('input',drawGrid);
+
 async function poll(){
  try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error();render(await r.json())}
  catch{state=null;el('permit').textContent='Mất kết nối Gateway';buttons()}setTimeout(poll,200)
 }
 // Manual commands also refresh the lease, so skip the keepalive while driving.
 async function keep(){try{if(sid&&!document.hidden&&live()&&performance.now()-sentAt>150)await post('control/keepalive')}catch(e){el('msg').textContent=e.message}setTimeout(keep,200)}
-function leave(){viewEpoch++;keys.clear();pad=null;if(!sid)return;const old=sid;sid='';buttons();post('control/release',{},old,true).catch(()=>{})}
+function leave(){viewEpoch++;keys.clear();pad=null;haltRoute('Rời trang, lộ trình bị hủy');if(!sid)return;const old=sid;sid='';buttons();post('control/release',{},old,true).catch(()=>{})}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)leave()});window.addEventListener('pagehide',leave);
-labels();buttons();poll();keep();setInterval(buttons,250);requestAnimationFrame(frame);
+labels();drawGrid();buttons();poll();keep();setInterval(buttons,250);requestAnimationFrame(frame);
 </script></html>)HTML";
 
 class Gateway {
