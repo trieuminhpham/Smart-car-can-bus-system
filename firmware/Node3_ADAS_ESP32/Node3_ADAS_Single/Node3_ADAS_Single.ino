@@ -4,6 +4,7 @@
  * 0x050 [front brake, front cm] and 0x250 [front, left, right]: 50 ms + events.
  * 0x702 [0 healthy / 1 sensor fault]: 200 ms + validity changes.
  * Brake at <15 cm, clear after three consecutive new front samples >30 cm.
+ * 254 cm = nothing within range (clear). 255 cm = sensor/I2C fault only.
  * Node 2 makes the final motor decision and checks side clearance while turning.
  *
  * CAN 500 kbit/s: GPIO10 TX -> transceiver TXD/CTX,
@@ -44,6 +45,11 @@ static constexpr int LEFT_XSHUT_PIN = 1;
 static constexpr int RIGHT_XSHUT_PIN = 2;
 static constexpr int FRONT_LPN_PIN = 4;
 static constexpr uint8_t INVALID_CM = 255;
+static constexpr uint8_t FAR_CM = 254;        // no target within sensor range = clear
+// VL53L5CX: far targets often come back with a weak status (6, 10, 12...).
+// Such a reading is trusted only as "something is close" when it is nearer
+// than this; farther weak readings mean the path is clear.
+static constexpr int FRONT_WEAK_NEAR_MM = 600;
 static constexpr uint32_t SAMPLE_MAX_AGE_MS = 400;
 static constexpr uint32_t DISTANCE_PERIOD_MS = 50;
 
@@ -284,12 +290,17 @@ static void pollFront(uint32_t now) {
             int index = zone * VL53L5CX_NB_TARGET_PER_ZONE + target;
             int mm = frontResults.distance_mm[index];
             uint8_t status = frontResults.target_status[index];
-            if ((status == 5 || status == 9) && mm >= 0 && (minimumMm < 0 || mm < minimumMm)) {
+            bool reliable = status == 5 || status == 9;
+            bool weakButNear = status != 255 && mm > 0 && mm < FRONT_WEAK_NEAR_MM;
+            if ((reliable || weakButNear) && mm >= 0 && (minimumMm < 0 || mm < minimumMm)) {
                 minimumMm = mm;
             }
         }
     }
-    recordSample(0, minimumMm < 0 ? INVALID_CM : toCentimeters(minimumMm), now);
+    // A successful read with no usable target in the central ROI = nothing in
+    // range = clear. Only bus/driver errors above report INVALID_CM.
+    uint8_t cm = minimumMm >= 0 ? toCentimeters(minimumMm) : FAR_CM;
+    recordSample(0, cm, now);
 }
 
 static void pollSide(int side, uint32_t now) {
@@ -306,10 +317,19 @@ static void pollSide(int side, uint32_t now) {
     diag.mm = measurement.RangeMilliMeter;
     diag.rangeStatus = measurement.RangeStatus;
     stamp(diag.received, measuredNow);
-    // Match the test sketch: status 4 is outside range. Communication
-    // failures remain invalid. Other statuses retain the test's raw value.
-    bool valid = result == VL53L0X_ERROR_NONE && measurement.RangeStatus != 4;
-    recordSampleLocked(side + 1, valid ? toCentimeters(measurement.RangeMilliMeter) : INVALID_CM, measuredNow);
+    // VL53L0X RangeStatus: 0 valid, 1 sigma / 2 signal (keep raw value as the
+    // test sketch did), 3 min-range fail = target too close, 4 phase fail =
+    // nothing within range (clear), 5 hardware fail. API errors stay invalid.
+    uint8_t cm = INVALID_CM;
+    if (result == VL53L0X_ERROR_NONE) {
+        switch (measurement.RangeStatus) {
+            case 3: cm = 0; break;
+            case 4: cm = FAR_CM; break;
+            case 5: cm = INVALID_CM; break;
+            default: cm = toCentimeters(measurement.RangeMilliMeter); break;
+        }
+    }
+    recordSampleLocked(side + 1, cm, measuredNow);
     xSemaphoreGive(sampleMutex);
 }
 
