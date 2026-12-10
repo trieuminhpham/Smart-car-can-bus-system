@@ -6,6 +6,13 @@
  * Brake at <15 cm, clear after three consecutive new front samples >30 cm.
  * 254 cm = nothing within range (clear). 255 cm = sensor/I2C fault only.
  * Node 2 makes the final motor decision and checks side clearance while turning.
+ * Lỗi đọc thoáng qua (nhiễu I2C / sụt áp lúc motor khởi động): giữ số đo tốt gần
+ * nhất tối đa FAULT_HOLD_MS rồi mới báo 255. Lỗi kéo dài vẫn báo 255 như cũ;
+ * mức này chặt hơn SAMPLE_MAX_AGE_MS (400 ms) mà hệ thống đã chấp nhận.
+ * Tự phục hồi: cảm biến không khởi tạo được, hoặc không có số đo hợp lệ liên tục
+ * RECOVER_AFTER_MS (vd. cảm biến bị reset vì sụt áp nên mất địa chỉ I2C / firmware),
+ * thì nhả bus I2C và khởi tạo lại cả 3 cảm biến như lúc bật nguồn, tối đa 1 lần mỗi
+ * RECOVER_RETRY_MS. Lúc đó Node 3 vốn đã báo lỗi (0x702 = 1) nên xe đang bị chặn.
  *
  * CAN 500 kbit/s: GPIO10 TX -> transceiver TXD/CTX,
  *                 GPIO11 RX <- transceiver RXD/CRX.
@@ -51,7 +58,10 @@ static constexpr uint8_t FAR_CM = 254;        // no target within sensor range =
 // than this; farther weak readings mean the path is clear.
 static constexpr int FRONT_WEAK_NEAR_MM = 600;
 static constexpr uint32_t SAMPLE_MAX_AGE_MS = 400;
+static constexpr uint32_t FAULT_HOLD_MS = 150;      // bỏ qua lỗi đọc nếu số tốt gần nhất còn mới hơn mức này
 static constexpr uint32_t DISTANCE_PERIOD_MS = 50;
+static constexpr uint32_t RECOVER_AFTER_MS = 1000;  // không có số hợp lệ quá mức này -> khởi tạo lại
+static constexpr uint32_t RECOVER_RETRY_MS = 3000;  // giãn cách giữa 2 lần khởi tạo lại
 
 struct Frame {
     uint16_t id;
@@ -194,6 +204,9 @@ static bool pendingAeb = true;
 static bool pendingDistance = true;
 static bool pendingHeartbeat = true;
 static bool frontReadError = false;
+static uint32_t heldErrors[3] = {0, 0, 0};    // số lỗi đọc đã bỏ qua (xem Serial log)
+static SampleTime lastGood[3], lastRecover;   // chỉ sensorTask (và setup) đọc/ghi
+static uint32_t recoverCount = 0;
 static SemaphoreHandle_t sampleMutex;
 
 static void onFrontError(SF_VL53L5CX_ERROR_TYPE, uint32_t) {
@@ -205,6 +218,14 @@ static uint8_t toCentimeters(unsigned millimeters) {
 }
 
 static void recordSampleLocked(int index, uint8_t newDistance, uint32_t now) {
+    if (newDistance != INVALID_CM) stamp(lastGood[index], now);
+    // Lỗi đọc khi đang có số đo tốt còn mới: giữ nguyên, không stamp thời gian,
+    // để lỗi kéo dài vẫn chuyển sang 255 sau FAULT_HOLD_MS (hoặc 400 ms ở loop()).
+    if (newDistance == INVALID_CM && distanceCm[index] != INVALID_CM &&
+        fresh(measuredAt[index], now, FAULT_HOLD_MS)) {
+        ++heldErrors[index];
+        return;
+    }
     bool invalidChanged = (distanceCm[index] == INVALID_CM) !=
                           (newDistance == INVALID_CM);
     bool wasNear = proximity[index].near;
@@ -253,12 +274,68 @@ static void initSensors() {
 
     digitalWrite(FRONT_LPN_PIN, HIGH);
     delay(10);
+    // begin() của thư viện SparkFun cấp phát Dev và VL53L5CX_i2c bằng new mỗi lần gọi
+    // mà không giải phóng: xóa bản cũ trước khi khởi tạo lại, kẻo hết RAM.
+    delete frontSensor.Dev;
+    frontSensor.Dev = nullptr;
+    delete frontSensor.VL53L5CX_i2c;
+    frontSensor.VL53L5CX_i2c = nullptr;
     frontSensor.setErrorCallback(onFrontError);
     sensorReady[0] = i2cReady && frontSensor.begin(0x29, Wire) &&
                      frontSensor.setResolution(16) &&
                      frontSensor.setRangingFrequency(15) &&
                      frontSensor.startRanging();
     Serial.printf("VL53L5CX front: %s (0x29)\n", sensorReady[0] ? "OK" : "FAIL");
+
+    uint32_t now = millis();
+    for (SampleTime &good : lastGood) stamp(good, now);   // cho cảm biến vừa khởi tạo 1 khoảng chờ
+    stamp(lastRecover, now);
+}
+
+// Cảm biến bị reset giữa lúc truyền có thể giữ SDA ở mức thấp làm treo cả bus:
+// nhả bằng tối đa 9 xung SCL rồi tạo điều kiện STOP. initSensors() mở lại Wire.
+static void releaseI2CBus() {
+    Wire.end();
+    pinMode(I2C_SDA_PIN, INPUT_PULLUP);
+    pinMode(I2C_SCL_PIN, OUTPUT_OPEN_DRAIN);
+    digitalWrite(I2C_SCL_PIN, HIGH);
+    delayMicroseconds(5);
+    for (int pulse = 0; pulse < 9 && digitalRead(I2C_SDA_PIN) == LOW; ++pulse) {
+        digitalWrite(I2C_SCL_PIN, LOW);
+        delayMicroseconds(5);
+        digitalWrite(I2C_SCL_PIN, HIGH);
+        delayMicroseconds(5);
+    }
+    pinMode(I2C_SDA_PIN, OUTPUT_OPEN_DRAIN);
+    digitalWrite(I2C_SDA_PIN, LOW);
+    delayMicroseconds(5);
+    digitalWrite(I2C_SDA_PIN, HIGH);
+    delayMicroseconds(5);
+    pinMode(I2C_SDA_PIN, INPUT);
+    pinMode(I2C_SCL_PIN, INPUT);
+}
+
+static const char *const sensorNames[3] = {"front", "left", "right"};
+
+static bool needsRecovery(uint32_t now) {
+    for (int index = 0; index < 3; ++index) {
+        if (!sensorReady[index] || !fresh(lastGood[index], now, RECOVER_AFTER_MS)) return true;
+    }
+    return false;
+}
+
+static void recoverSensors(uint32_t now) {
+    ++recoverCount;
+    Serial.printf("ToF loi keo dai, khoi tao lai lan %lu:", (unsigned long)recoverCount);
+    for (int index = 0; index < 3; ++index) {
+        Serial.printf(" %s=%s", sensorNames[index],
+                      !sensorReady[index] ? "chua khoi tao duoc"
+                      : !fresh(lastGood[index], now, RECOVER_AFTER_MS) ? "mat so do"
+                      : "ok");
+    }
+    Serial.println();
+    releaseI2CBus();
+    initSensors();
 }
 
 static void pollFront(uint32_t now) {
@@ -362,12 +439,20 @@ static void publish(uint32_t now) {
     }
 }
 
+static void sensorStep() {
+    pollFront(millis());
+    pollSide(0, millis());
+    pollFront(millis());
+    pollSide(1, millis());
+    uint32_t now = millis();
+    if (needsRecovery(now) && !fresh(lastRecover, now, RECOVER_RETRY_MS)) {
+        recoverSensors(now);
+    }
+}
+
 static void sensorTask(void *) {
     for (;;) {
-        pollFront(millis());
-        pollSide(0, millis());
-        pollFront(millis());
-        pollSide(1, millis());
+        sensorStep();
         vTaskDelay(pdMS_TO_TICKS(5));
     }
 }
@@ -420,13 +505,17 @@ void loop() {
     static uint32_t lastLogMs = 0;
     if ((uint32_t)(now - lastLogMs) >= 1000) {
         lastLogMs = now;
-        Serial.printf("CAN online=%d state=%d rx=%lu tx=%lu tx_fail=%lu busoff=%lu | cm F/L/R=%u/%u/%u AEB=%u\n",
+        Serial.printf("CAN online=%d state=%d rx=%lu tx=%lu tx_fail=%lu busoff=%lu | cm F/L/R=%u/%u/%u AEB=%u | held err F/L/R=%lu/%lu/%lu | ready F/L/R=%d/%d/%d reinit=%lu\n",
                       online, canBus.state, (unsigned long)canBus.rxCount,
                       (unsigned long)canBus.txCount,
                       (unsigned long)canBus.txFailedCount,
                       (unsigned long)canBus.busOffCount,
                       distanceCm[0], distanceCm[1], distanceCm[2],
-                      (unsigned)proximity[0].near);
+                      (unsigned)proximity[0].near,
+                      (unsigned long)heldErrors[0], (unsigned long)heldErrors[1],
+                      (unsigned long)heldErrors[2],
+                      sensorReady[0], sensorReady[1], sensorReady[2],
+                      (unsigned long)recoverCount);
         for (int side = 0; side < 2; ++side) {
             const SideDiagnostic &diag = sideDiag[side];
             Serial.printf("  %s init=%d api=%d last_mm=%u range_status=%u age_ms=%ld\n",

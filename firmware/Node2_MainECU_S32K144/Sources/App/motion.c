@@ -67,7 +67,7 @@ void speed_pid(Motion *m, const Calibration *c, const Wheels *w, float pitch,
     float dt=m->pid_ready ? elapsed*0.001f : 0.020f;
     for (int i=0;i<2;i++) {
         float sign=target[i]<0 ? -1.0f : 1.0f;
-        float err=(target[i]-w->speed[i])*sign;
+        float err=(target[i]-w->speed_f[i])*sign;   /* tốc độ lọc 200 ms */
         float deriv=m->pid_ready ? (err-m->previous[i])/dt : 0;
         float raw=c->ff*fabsf(target[i])+sign*c->pitch_gain*sinf(pitch*0.017453293f)
                   +c->kp*err+c->kd*deriv+m->integral[i];
