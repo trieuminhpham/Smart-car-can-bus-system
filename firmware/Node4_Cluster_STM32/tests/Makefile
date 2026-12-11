@@ -8,7 +8,6 @@ COMMON  = ../../Common
 CFLAGS  = -std=c11 -Wall -Wextra -Wshadow -Wdouble-promotion -Werror -O1 -I$(APP) -I$(COMMON)
 
 SRCS = test_main.c \
-       $(COMMON)/can_codec.c \
        $(APP)/can_codec_ext.c \
        $(APP)/crash_detect.c \
        $(APP)/battery.c \

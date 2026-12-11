@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdlib.h>
 #define PWM_LIMIT 100
+#define REVERSE_DWELL_MS 250U /* web Node 1 cho 300 ms o neutral truoc khi lui */
 static bool ready(const Ecu *e) {return e->route_id && e->routes[e->route_id-1].ready;}
 static void disarm(Ecu *e) {
     if (e->armed && e->mode==2 && e->route_id) e->routes[e->route_id-1]=(Route){0};
@@ -29,13 +30,7 @@ bool ecu_encoder_ok(const Ecu *e,uint32_t now) {
 static int interlock(Ecu *e,uint32_t now) {
     if (e->crash) return WHY_CRASH;
     if (e->hardware_fault) return WHY_HW;
-    /* Three-node manual bench: hb[0] = gateway, hb[1] = ADAS, hb[2] = BCM. */
-    if (e->mode != 0) return WHY_CMD;
-    for (int i = 0; i < 2; ++i) {
-        if (!fresh(e->hb[i], now, 500) || e->hb_code[i]) return WHY_HB;
-    }
-    /* If a BCM joins the bench, still honor its fault or loss of heartbeat. */
-    if (e->hb[2].seen && (!fresh(e->hb[2], now, 500) || e->hb_code[2])) return WHY_HB;
+    for (int i=0;i<3;i++) if (!fresh(e->hb[i],now,500) || e->hb_code[i]) return WHY_HB;
     if (!fresh(e->dist_at,now,300) || !fresh(e->aeb_at,now,300) || e->front_cm==255 ||
         e->dist[0]==255 || e->dist[1]==255 || e->dist[2]==255) return WHY_TOF;
     if (e->aeb || e->dist[0]<15) e->aeb_latch=true;
@@ -69,16 +64,21 @@ void ecu_tick(Ecu *e,uint32_t now) {
     float target[2]={0,0};
     if (!e->mode) {
         if (e->dir && e->speed) {
+            /* Doi chieu chi hop le sau khi da giu lenh dung (neutral) du lau;
+             * doi chieu truc tiep khong qua dung van bi khoa va phai ARM lai. */
+            if (e->last_dir && e->last_dir!=e->dir &&
+                e->neutral_at.seen && now-e->neutral_at.at>=REVERSE_DWELL_MS) e->last_dir=0;
             if (e->last_dir && e->last_dir!=e->dir) {
                 e->state=ST_IDLE;e->reason=WHY_REVERSE;
                 e->permit=false; disarm(e); return;
             }
+            e->neutral_at.seen=false;
             int delta=e->speed*e->steer/100;
             int sign=e->dir==1 ? 1 : -1;
             target[0]=sign*capped(e->speed+delta);
             target[1]=sign*capped(e->speed-delta);
             e->last_dir=e->dir;
-        }
+        } else if (!e->neutral_at.seen) stamp(&e->neutral_at,now);
     } else if (e->mode==1) {
         if (!e->cruise_on || !e->cruise) {disarm(e);e->state=ST_IDLE;e->reason=WHY_ZERO;return;}
         target[0]=target[1]=fminf(e->cruise,e->cal.max_speed);
@@ -129,7 +129,7 @@ void ecu_rx(Ecu *e,const Frame *f,uint8_t mb,uint32_t at,uint32_t now,Frame *ack
             e->permit=false; // one attempt, including an unsuccessful ARM
             if (now-at<=100 && !interlock(e,now) && (e->mode!=0 || e->manual_neutral) &&
                 (e->mode!=1 || (e->cruise && e->cruise_on)) && (e->mode!=2 || ready(e))) {
-                e->armed=true; e->last_dir=0; // explicit stationary confirmation for new session
+                e->armed=true; e->last_dir=0; e->neutral_at.seen=false; // explicit stationary confirmation for new session
             }
         }
         break;

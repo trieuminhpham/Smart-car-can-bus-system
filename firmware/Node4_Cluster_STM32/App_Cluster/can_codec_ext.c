@@ -50,7 +50,7 @@ void CAN_Pack_Heartbeat(uint8_t *buf, uint8_t status)
  *===========================================================*/
 bool ICD_Unpack_Odometry(const uint8_t *buf, uint8_t dlc, can_msg_odometry_t *msg)
 {
-    if ((buf == NULL) || (msg == NULL) || (dlc < CAN_DLC_ODOMETRY_SPEED)) { return false; }
+    if ((buf == NULL) || (msg == NULL) || (dlc != CAN_DLC_ODOMETRY_SPEED)) { return false; }
     msg->avg_speed_cms = (int16_t)get_le16(&buf[0]);
     msg->total_dist_cm = get_le16(&buf[2]);
     return true;
@@ -58,7 +58,8 @@ bool ICD_Unpack_Odometry(const uint8_t *buf, uint8_t dlc, can_msg_odometry_t *ms
 
 bool ICD_Unpack_EcuStatus(const uint8_t *buf, uint8_t dlc, can_msg_ecu_status_t *msg)
 {
-    if ((buf == NULL) || (msg == NULL) || (dlc < CAN_DLC_ECU_STATUS)) { return false; }
+    if ((buf == NULL) || (msg == NULL) || (dlc != CAN_DLC_ECU_STATUS)) { return false; }
+    if ((buf[0] > 2U) || (buf[1] > 5U) || (buf[2] > 11U) || (buf[3] > 15U)) { return false; }
     msg->mode        = buf[0];
     msg->state       = buf[1];
     msg->stop_reason = buf[2];
@@ -69,21 +70,55 @@ bool ICD_Unpack_EcuStatus(const uint8_t *buf, uint8_t dlc, can_msg_ecu_status_t 
 
 bool ICD_Unpack_Incline(const uint8_t *buf, uint8_t dlc, int16_t *pitch_x10)
 {
-    if ((buf == NULL) || (pitch_x10 == NULL) || (dlc < CAN_DLC_INCLINE_DATA)) { return false; }
-    *pitch_x10 = (int16_t)get_le16(buf);
+    if ((buf == NULL) || (pitch_x10 == NULL) || (dlc != CAN_DLC_INCLINE_DATA)) { return false; }
+    int16_t v = (int16_t)get_le16(buf);
+    if ((v != ICD_I16_INVALID) && ((v > ICD_PITCH_X10_MAX) || (v < -ICD_PITCH_X10_MAX))) { return false; }
+    *pitch_x10 = v;
     return true;
 }
 
 bool ICD_Unpack_Yaw(const uint8_t *buf, uint8_t dlc, int16_t *yaw_x10)
 {
-    if ((buf == NULL) || (yaw_x10 == NULL) || (dlc < CAN_DLC_YAW_DATA)) { return false; }
-    *yaw_x10 = (int16_t)get_le16(buf);
+    if ((buf == NULL) || (yaw_x10 == NULL) || (dlc != CAN_DLC_YAW_DATA)) { return false; }
+    int16_t v = (int16_t)get_le16(buf);
+    if ((v != ICD_I16_INVALID) && ((v > ICD_YAW_X10_MAX) || (v < ICD_YAW_X10_MIN))) { return false; }
+    *yaw_x10 = v;
+    return true;
+}
+
+bool CAN_Unpack_AEB(const uint8_t *buf, uint8_t dlc, can_msg_aeb_t *msg)
+{
+    if ((buf == NULL) || (msg == NULL) || (dlc != CAN_DLC_AEB_TRIGGER)) { return false; }
+    if (buf[0] > 1U) { return false; }
+    msg->brake_active    = buf[0];
+    msg->min_distance_cm = buf[1];
+    return true;
+}
+
+bool CAN_Unpack_ManualControl(const uint8_t *buf, uint8_t dlc, can_msg_manual_t *msg)
+{
+    if ((buf == NULL) || (msg == NULL) || (dlc != CAN_DLC_MANUAL_CONTROL)) { return false; }
+    int8_t steer = can_get_i8(buf[1]);
+    if ((buf[0] > 100U) || (steer > 100) || (steer < -100) || (buf[2] > 2U)) { return false; }
+    msg->speed_pct = buf[0];
+    msg->steer_pct = steer;
+    msg->direction = buf[2];
+    return true;
+}
+
+bool CAN_Unpack_AutoMode(const uint8_t *buf, uint8_t dlc, can_msg_mode_t *msg)
+{
+    if ((buf == NULL) || (msg == NULL) || (dlc != CAN_DLC_AUTO_MODE_CMD)) { return false; }
+    if ((buf[0] > 2U) || (buf[1] > 2U) || ((buf[0] == 2U) && (buf[1] < 1U))) { return false; }
+    msg->mode     = buf[0];
+    msg->route_id = buf[1];
     return true;
 }
 
 bool CAN_Unpack_CruiseSet(const uint8_t *buf, uint8_t dlc, can_msg_cruise_t *msg)
 {
-    if ((buf == NULL) || (msg == NULL) || (dlc < CAN_DLC_CRUISE_SET)) { return false; }
+    if ((buf == NULL) || (msg == NULL) || (dlc != CAN_DLC_CRUISE_SET)) { return false; }
+    if (buf[1] > 1U) { return false; }
     msg->target_speed_cms = buf[0];
     msg->enable           = buf[1];
     return true;
@@ -91,7 +126,7 @@ bool CAN_Unpack_CruiseSet(const uint8_t *buf, uint8_t dlc, can_msg_cruise_t *msg
 
 bool CAN_Unpack_Obstacle(const uint8_t *buf, uint8_t dlc, can_msg_obstacle_t *msg)
 {
-    if ((buf == NULL) || (msg == NULL) || (dlc < CAN_DLC_DISTANCE_OBSTACLE)) { return false; }
+    if ((buf == NULL) || (msg == NULL) || (dlc != CAN_DLC_DISTANCE_OBSTACLE)) { return false; }
     msg->front_cm = buf[0];
     msg->left_cm  = buf[1];
     msg->right_cm = buf[2];
@@ -100,7 +135,7 @@ bool CAN_Unpack_Obstacle(const uint8_t *buf, uint8_t dlc, can_msg_obstacle_t *ms
 
 bool CAN_Unpack_Heartbeat(const uint8_t *buf, uint8_t dlc, uint8_t *status)
 {
-    if ((buf == NULL) || (status == NULL) || (dlc < CAN_DLC_HEARTBEAT)) { return false; }
+    if ((buf == NULL) || (status == NULL) || (dlc != CAN_DLC_HEARTBEAT)) { return false; }
     *status = buf[0];
     return true;
 }

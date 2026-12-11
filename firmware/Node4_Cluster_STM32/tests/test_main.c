@@ -9,7 +9,6 @@
 #include <math.h>
 
 #include "can_messages.h"
-#include "can_codec.h"
 #include "can_codec_ext.h"
 #include "crash_detect.h"
 #include "battery.h"
@@ -108,6 +107,23 @@ static void test_can_codec(void)
     uint8_t ob[3] = { 0x0AU, 0x28U, 0xFFU };
     can_msg_obstacle_t obs;
     CHECK(CAN_Unpack_Obstacle(ob, 3U, &obs) && obs.front_cm == 10U && obs.right_cm == ICD_DIST_INVALID);
+
+    /* DLC phai CHINH XAC va gia tri trong mien (giong Common/wire21.h) */
+    CHECK(!CAN_Unpack_Obstacle(ob, 4U, &obs));
+    uint8_t mc_bad[3] = { 101U, 0x00U, 0x01U };
+    CHECK(!CAN_Unpack_ManualControl(mc_bad, 3U, &m));
+    uint8_t md[2] = { 2U, 0U };
+    can_msg_mode_t mo;
+    CHECK(!CAN_Unpack_AutoMode(md, 2U, &mo));
+    md[1] = 1U;
+    CHECK(CAN_Unpack_AutoMode(md, 2U, &mo) && mo.mode == 2U && mo.route_id == 1U);
+    uint8_t es_bad[5] = { 0U, 6U, 0U, 0U, 0U };
+    CHECK(!ICD_Unpack_EcuStatus(es_bad, 5U, &e));
+    uint8_t yw_bad[2] = { 0x08U, 0x07U };   /* 1800 > 1799 */
+    int16_t yv;
+    CHECK(!ICD_Unpack_Yaw(yw_bad, 2U, &yv));
+    uint8_t yw_inv[2] = { 0x00U, 0x80U };
+    CHECK(ICD_Unpack_Yaw(yw_inv, 2U, &yv) && yv == ICD_I16_INVALID);
 
     uint8_t idx;
     CHECK(can_heartbeat_node_index(0x701U, &idx) && idx == 1U);

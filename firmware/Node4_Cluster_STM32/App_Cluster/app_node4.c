@@ -11,7 +11,6 @@
 #include "app_node4.h"
 #include "node4_config.h"
 #include "can_messages.h"       /* firmware/Common - hop dong du lieu chung ca nhom */
-#include "can_codec.h"          /* firmware/Common */
 #include "can_codec_ext.h"      /* Dong goi theo ICD v2.1 (little-endian) */
 #include "bxcan_if.h"
 #include "dwt_time.h"

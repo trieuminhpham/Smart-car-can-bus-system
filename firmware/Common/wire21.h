@@ -1,6 +1,6 @@
 #ifndef SMARTCAR_WIRE21_H
 #define SMARTCAR_WIRE21_H
-#include "CAN_Messages.h"
+#include "can_messages.h"
 #include <stdbool.h>
 #include <string.h>
 

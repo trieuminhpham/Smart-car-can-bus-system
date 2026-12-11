@@ -4,10 +4,11 @@
  *          (docs/can_network_architecture_v2_1.html, chot 01.12.2026).
  *
  *  - ICD v2.1: MOI truong nhieu byte la LITTLE-ENDIAN, so co dau dung bu hai.
- *    firmware/Common/can_codec.c hien van big-endian -> cac ban tin nhieu byte
- *    (0x200, 0x300, 0x310) Node 4 tu dong goi bang ham ICD_xxx o day.
- *    Khi Common cap nhat sang v2.1 thi chuyen sang dung ham cua Common.
- *  - Ban tin 1 byte / byte doc lap (0x050, 0x100, 0x120, 0x130) van dung Common.
+ *  - firmware/Common/can_messages.h (v2.1) chi con ID / DLC / chu ky va
+ *    can_get_i8/u16_le/i16_le; Common/can_codec.c da bi xoa. Cac kieu du lieu,
+ *    enum va ham dong goi / giai ma Node 4 can deu dinh nghia o day.
+ *  - Giai ma kiem tra DLC CHINH XAC va mien gia tri giong Common/wire21.h
+ *    (valid_wire) de Node 4 hien thi dung nhu Node 2 chap nhan.
  */
 #ifndef CAN_CODEC_EXT_H_
 #define CAN_CODEC_EXT_H_
@@ -15,32 +16,33 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "can_messages.h"
-#include "can_codec.h"
 
 /* =========================================================================
- * 1. ID / DLC theo ICD v2.1 (Common chua co)
+ * 1. ID / DLC / ENUM theo ICD v2.1
  * ========================================================================= */
-#ifndef CAN_ID_RUN_CONTROL
-#define CAN_ID_RUN_CONTROL          (0x030U) /* N1 -> N2, N4: STOP/ARM (DLC 2) */
+#ifndef CAN_DLC_HEARTBEAT
+#define CAN_DLC_HEARTBEAT           (1U)     /* 0x700..0x703 */
 #endif
-#ifndef CAN_ID_ECU_STATUS
-#define CAN_ID_ECU_STATUS           (0x210U) /* N2 -> N1, N4: trang thai ECU (DLC 5, 100 ms) */
-#endif
-#ifndef CAN_ID_YAW_DATA
-#define CAN_ID_YAW_DATA             (0x310U) /* N4 -> N1, N2: Yaw (DLC 2, 50 ms) */
-#endif
+#define CAN_CRASH_MAGIC_FLAG        (0xAAU)  /* 0x020 B0 */
 
-#define CAN_DLC_CRASH_EVENT         (2U)
-#define CAN_DLC_AEB_TRIGGER         (2U)
-#define CAN_DLC_MANUAL_CONTROL      (3U)
-#define CAN_DLC_AUTO_MODE_CMD       (2U)
-#define CAN_DLC_CRUISE_SET          (2U)
-#define CAN_DLC_ODOMETRY_SPEED      (4U)
-#define CAN_DLC_ECU_STATUS          (5U)
-#define CAN_DLC_DISTANCE_OBSTACLE   (3U)
-#define CAN_DLC_INCLINE_DATA        (2U)
-#define CAN_DLC_YAW_DATA            (2U)
-#define CAN_DLC_HEARTBEAT           (1U)
+typedef enum {
+    DRIVE_DIR_STOP    = 0U,
+    DRIVE_DIR_FORWARD = 1U,
+    DRIVE_DIR_REVERSE = 2U
+} drive_direction_t;
+
+typedef enum {
+    DRIVE_MODE_MANUAL   = 0U,
+    DRIVE_MODE_CRUISE   = 1U,
+    DRIVE_MODE_AUTO_MAP = 2U
+} drive_mode_t;
+
+typedef struct { uint8_t brake_active; uint8_t min_distance_cm; } can_msg_aeb_t;        /* 0x050 */
+typedef struct { uint8_t speed_pct; int8_t steer_pct; uint8_t direction; } can_msg_manual_t; /* 0x100 */
+typedef struct { uint8_t mode; uint8_t route_id; } can_msg_mode_t;                       /* 0x120 */
+typedef struct { uint8_t target_speed_cms; uint8_t enable; } can_msg_cruise_t;           /* 0x130 */
+typedef struct { int16_t avg_speed_cms; uint16_t total_dist_cm; } can_msg_odometry_t;    /* 0x200 */
+typedef struct { uint8_t front_cm; uint8_t left_cm; uint8_t right_cm; } can_msg_obstacle_t; /* 0x250 */
 
 /* =========================================================================
  * 2. GIA TRI DAC BIET
@@ -107,6 +109,12 @@ bool ICD_Unpack_Odometry(const uint8_t *buf, uint8_t dlc, can_msg_odometry_t *ms
 bool ICD_Unpack_EcuStatus(const uint8_t *buf, uint8_t dlc, can_msg_ecu_status_t *msg);
 bool ICD_Unpack_Incline(const uint8_t *buf, uint8_t dlc, int16_t *pitch_x10);
 bool ICD_Unpack_Yaw(const uint8_t *buf, uint8_t dlc, int16_t *yaw_x10);
+/** 0x050: B0 0/1, B1 cm (255 = khong hop le) */
+bool CAN_Unpack_AEB(const uint8_t *buf, uint8_t dlc, can_msg_aeb_t *msg);
+/** 0x100: B0 speed 0..100 %, B1 steer int8 -100..100, B2 dir 0..2 */
+bool CAN_Unpack_ManualControl(const uint8_t *buf, uint8_t dlc, can_msg_manual_t *msg);
+/** 0x120: B0 mode 0..2, B1 route (>=1 khi Auto) */
+bool CAN_Unpack_AutoMode(const uint8_t *buf, uint8_t dlc, can_msg_mode_t *msg);
 bool CAN_Unpack_CruiseSet(const uint8_t *buf, uint8_t dlc, can_msg_cruise_t *msg);
 bool CAN_Unpack_Obstacle(const uint8_t *buf, uint8_t dlc, can_msg_obstacle_t *msg);
 bool CAN_Unpack_Heartbeat(const uint8_t *buf, uint8_t dlc, uint8_t *status);

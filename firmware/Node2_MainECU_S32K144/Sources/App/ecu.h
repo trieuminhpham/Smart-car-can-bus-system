@@ -7,7 +7,7 @@ enum {WHY_RUN,WHY_CRASH,WHY_HW,WHY_STOP,WHY_HB,WHY_TOF,WHY_AEB,WHY_MANUAL,
 typedef struct {
     uint8_t mode, route_id, token, state, reason, previous_fault;
     bool armed, token_seen, permit, crash, aeb, aeb_latch, done, hardware_fault;
-    SampleTime hb[3], dist_at, aeb_at, manual_at, pitch_at, yaw_at;
+    SampleTime hb[3], dist_at, aeb_at, manual_at, pitch_at, yaw_at, neutral_at;
     uint8_t hb_code[3], dist[3], front_cm, speed, dir, cruise;
     bool cruise_on, manual_neutral;
     int8_t steer;

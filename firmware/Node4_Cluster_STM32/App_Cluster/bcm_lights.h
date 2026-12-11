@@ -11,7 +11,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "can_messages.h"
+#include "can_codec_ext.h"
 
 #define BCM_TURN_NONE    0
 #define BCM_TURN_LEFT   (-1)

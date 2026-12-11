@@ -27,13 +27,12 @@ CP = $(PREFIX)objcopy
 SZ = $(PREFIX)size
 
 HAL_DIR    = Drivers/STM32F1xx_HAL_Driver/Src
-# firmware/Common - hop dong CAN dung chung ca nhom (can_messages.h, can_codec.c/.h)
+# firmware/Common - hop dong CAN dung chung ca nhom (can_messages.h v2.1)
 COMMON_DIR = ../Common
 
 C_SOURCES = \
   $(wildcard Core/Src/*.c) \
   $(wildcard App_Cluster/*.c) \
-  $(COMMON_DIR)/can_codec.c \
   $(HAL_DIR)/stm32f1xx_hal.c \
   $(HAL_DIR)/stm32f1xx_hal_cortex.c \
   $(HAL_DIR)/stm32f1xx_hal_rcc.c \
@@ -115,7 +114,7 @@ $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf
 	$(CP) -O binary -S $< $@
 
 # Bien dich thu unit test bang ARM GCC (khong chay duoc tren chip, chi bat loi cu phap / kieu)
-TEST_SRCS = tests/test_main.c $(COMMON_DIR)/can_codec.c \
+TEST_SRCS = tests/test_main.c \
             $(addprefix App_Cluster/,can_codec_ext.c imu_filter.c crash_detect.c battery.c \
               heartbeat_monitor.c bcm_lights.c lcd_fb.c vehicle_state.c cluster_display.c)
 check-tests:

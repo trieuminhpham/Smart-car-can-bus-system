@@ -96,7 +96,7 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.4rem .2
 Khi chạy, mọi lệnh lái tay (phím, cần, B, Space) hoặc STOP sẽ hủy lộ trình ngay.</p></div></div></section>
 <section class="wide"><h2>Trạng thái xe</h2><table><tbody>
 <tr><th>ECU · 0x210</th><td id="ecu">—</td></tr><tr><th>Lý do dừng</th><td id="why">—</td></tr>
-<tr><th>Token ECU / Gateway</th><td id="tokens">—</td></tr><tr><th>Heartbeat N2 / N3</th><td id="hb">—</td></tr>
+<tr><th>Token ECU / Gateway</th><td id="tokens">—</td></tr><tr><th>Heartbeat N2 / N3 / N4</th><td id="hb">—</td></tr>
 <tr><th>ToF trước / trái / phải</th><td id="tof">—</td></tr><tr><th>AEB trước</th><td id="aeb">—</td></tr>
 <tr><th>Encoder / vận tốc</th><td id="speed">—</td></tr><tr><th>CAN</th><td id="bus">—</td></tr>
 </tbody></table></section></main><script>
@@ -115,7 +115,7 @@ function render(j){
  el('permit').textContent=(sid?'Đang giữ quyền':j.lease?'Trình duyệt khác đang giữ quyền':'Chưa giữ quyền')+' · '+j.message;
  el('ecu').textContent=j.ecu===null?'Chưa có trạng thái mới':states[j.ecu]+' · '+(j.armed?'ARMED':'DISARMED');
  el('why').textContent=j.reason===null?'—':reasons[j.reason];el('tokens').textContent=(j.ecuToken??'—')+' / '+j.token;
- el('hb').textContent='N2 '+(j.hb2??'mất')+' / N3 '+(j.hb3??'mất');
+ el('hb').textContent='N2 '+(j.hb2??'mất')+' / N3 '+(j.hb3??'mất')+' / N4 '+(j.hb4??'chưa có');
  el('tof').textContent=j.tof.map(cm).join(' / ');el('aeb').textContent=j.aeb===null?'—':j.aeb?'DỪNG':'Thông thoáng';
  el('speed').textContent=j.encoder===null?'—':j.encoder?(j.speed===null?'Chờ 0x200':j.speed+' cm/s'):'Encoder chưa hợp lệ';
  el('bus').textContent=(j.can?'Online':'Offline')+' · RX '+j.rx+' · TX đã gửi vào driver '+j.tx;
@@ -600,9 +600,13 @@ private:
         if (n == 1) hb3.set(d, n, now);
         else hb3.time.seen = false;
         break;
-      case 0x703:
+      case 0x703: {
+        // Node 4 is optional, but once seen a malformed heartbeat counts as a fault.
+        const uint8_t bad = 2;
         if (n == 1) hb4.set(d, n, now);
+        else hb4.set(&bad, 1, now);
         break;
+      }
       case 0x210:
         if (n != 5 || d[0] > 2 || d[1] > 5 || d[2] > 11 || d[3] > 15) {
           ecu.time.seen = false;
@@ -782,6 +786,7 @@ private:
     j += String(",\"tof\":[") + value(hasDist, dist.b[0]) + "," + value(hasDist, dist.b[1]) + "," + value(hasDist, dist.b[2]) + "]";
     j += String(",\"aeb\":") + value(aeb.time.fresh(now, TOF_MS), aeb.b[0]);
     j += String(",\"hb2\":") + value(hb2.time.fresh(now, HB_MS), hb2.b[0]) + ",\"hb3\":" + value(hb3.time.fresh(now, HB_MS), hb3.b[0]);
+    j += String(",\"hb4\":") + value(hb4.time.fresh(now, HB_MS), hb4.b[0]);
     j += String(",\"rx\":") + String(rxCount) + ",\"tx\":" + String(txCount) + ",\"message\":\"" + (why ? why : "Sẵn sàng ARM") + "\",\"event\":\"" + event + "\"}";
     json(200, j);
   }

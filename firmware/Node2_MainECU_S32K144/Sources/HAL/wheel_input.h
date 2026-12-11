@@ -1,6 +1,6 @@
 #ifndef SMARTCAR_WHEEL_INPUT_H
 #define SMARTCAR_WHEEL_INPUT_H
-#include "../APP/motion.h"
+#include "../App/motion.h"
 // Implement these symbols in the board-specific binding only after calibration.
 // read_delta returns signed wheel increments since last successful call.
 // Return false for disconnected, ambiguous direction, missed pulses or uncertain health.

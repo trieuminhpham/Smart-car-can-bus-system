@@ -1,6 +1,6 @@
 #ifndef SMARTCAR_ENCODER_PROFILE_H
 #define SMARTCAR_ENCODER_PROFILE_H
-#include "../APP/motion.h"
+#include "../App/motion.h"
 // Optional A/B encoders. Fill from measurement, then compile vehicle_encoder.c.
 // Port index A=0 .. E=4. Count one rising edge of A, sample B for direction.
 // Generate ALT1/GPIO inputs for A and B; the adapter owns the IRQ vector of each A port.
