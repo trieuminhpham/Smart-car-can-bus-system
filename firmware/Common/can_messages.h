@@ -22,6 +22,12 @@
 #define CAN_DLC_ROUTE_DATA (8U)
 #define CAN_ID_ROUTE_ACK (0x141U)
 #define CAN_DLC_ROUTE_ACK (4U)
+/* Đi theo quãng đường (trong Manual). Đề xuất bổ sung ICD, xem docs/distance_move.md. */
+#define CAN_ID_DISTANCE_CMD (0x150U)
+#define CAN_DLC_DISTANCE_CMD (8U)
+#define CAN_ID_DISTANCE_STATUS (0x151U)
+#define CAN_DLC_DISTANCE_STATUS (7U)
+#define CAN_PERIOD_DISTANCE_STATUS_MS (50U)
 #define CAN_ID_ODOMETRY_SPEED (0x200U)
 #define CAN_DLC_ODOMETRY_SPEED (4U)
 #define CAN_PERIOD_ODOMETRY_SPEED_MS (50U)

@@ -10,6 +10,7 @@ typedef struct {
 typedef struct {
     bool valid;
     float speed[2], travel[2], total_cm;
+    float speed_f[2];       /* cm/s đo trên cửa sổ ~200 ms (cho PID cruise, ít nhảy bậc hơn) */
     uint32_t at;
 } Wheels;
 typedef struct {

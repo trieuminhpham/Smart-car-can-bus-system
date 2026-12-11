@@ -1,6 +1,7 @@
 #ifndef SMARTCAR_ECU_H
 #define SMARTCAR_ECU_H
 #include "motion.h"
+#include "distance.h"
 enum {ST_INIT,ST_IDLE,ST_RUN,ST_AEB,ST_FAIL,ST_CRASH};
 enum {WHY_RUN,WHY_CRASH,WHY_HW,WHY_STOP,WHY_HB,WHY_TOF,WHY_AEB,WHY_MANUAL,
       WHY_SENSOR,WHY_ZERO,WHY_REVERSE,WHY_CMD};
@@ -19,6 +20,9 @@ typedef struct {
     Calibration cal;
     Wheels wheels;
     Motion motion;
+    DistanceMove move;      /* đi theo quãng đường (0x150/0x151) */
+    uint32_t moving_at;     /* lần cuối encoder thấy bánh quay hoặc encoder không hợp lệ */
+    float cruise_start[2];  /* quãng đường 2 bánh lúc ARM (giữ thẳng khi cruise) */
 } Ecu;
 void ecu_init(Ecu *e);
 void ecu_rx(Ecu *e, const Frame *f, uint8_t mb, uint32_t at, uint32_t now, Frame *ack);

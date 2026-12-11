@@ -5,15 +5,16 @@
 #include "../HAL/wheel_input.h"
 
 static Ecu ecu;
-static Frame pending_ack,last_status;
+static Frame pending_ack,last_status,last_move;
 static bool hw_latched,online;
-static SampleTime status_at,odom_at,hb_at,retry_at;
+static SampleTime status_at,odom_at,hb_at,retry_at,move_at;
 static void send_frame(Frame f,SampleTime *sent,uint32_t now) {
     int r=can_port_send(&f);
     if (r<0) hw_latched=true;
     if (r>0) {
         stamp(sent,now);
         if(f.id==0x210) last_status=f;
+        if(f.id==0x151) last_move=f;
     }
 }
 int main(void) {
@@ -29,7 +30,7 @@ int main(void) {
         tick=now;
         if (online && can_port_fault()) {
             board_motor(0,0);online=false;ecu_link_reset(&ecu);
-            pending_ack=(Frame){0};status_at.seen=hb_at.seen=odom_at.seen=false;
+            pending_ack=(Frame){0};status_at.seen=hb_at.seen=odom_at.seen=move_at.seen=false;
             can_port_close(); stamp(&retry_at,now);
         }
         if (!online && !fresh(retry_at,now,199)) {
@@ -68,6 +69,11 @@ int main(void) {
             if(memcmp(status.data,last_status.data,5) || !fresh(status_at,now,99))
                 send_frame(status,&status_at,now);
             if(!fresh(odom_at,now,49)) send_frame(ecu_odom(&ecu),&odom_at,now);
+            // 0x151: khi đổi trạng thái, 50 ms khi đang đi theo quãng đường, 200 ms lúc rảnh
+            Frame move=distance_status(&ecu.move);
+            if(memcmp(move.data,last_move.data,3) ||
+               !fresh(move_at,now,distance_active(&ecu.move)?49:199))
+                send_frame(move,&move_at,now);
             if(!fresh(hb_at,now,199)) {
                 Frame hb={0x701,1,{ecu.hardware_fault?2:(!ecu.wheels.valid?1:0)}};
                 send_frame(hb,&hb_at,now);

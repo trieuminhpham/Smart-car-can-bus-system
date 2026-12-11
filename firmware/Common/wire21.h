@@ -21,7 +21,8 @@ static inline uint8_t wire_dlc(uint16_t id) {
     switch (id) {
     case 0x020: case 0x030: case 0x050: case 0x120: case 0x130: case 0x300: case 0x310: return 2;
     case 0x100: case 0x250: return 3;
-    case 0x140: return 8;
+    case 0x140: case 0x150: return 8;
+    case 0x151: return 7;
     case 0x141: case 0x200: return 4;
     case 0x210: return 5;
     case 0x700: case 0x701: case 0x702: case 0x703: return 1;
@@ -47,6 +48,15 @@ static inline bool valid_wire(const Frame *f) {
         if (d[0]<1 || d[0]>2 || !d[1] || d[1]>99) return false;
         if (d[2]==0) return d[3]>0 && d[3]<d[1] && d[3]%5==0;
         return d[2]==1 ? d[3]==d[1] : (d[2]<=3 && d[3]==0);
+    case 0x150: {
+        /* B0 seq, B1-2 mm (0 = hủy, 10..5000), B3 chiều 1 tiến/2 lùi/3 quay trái/4 quay phải,
+         * B4 PWM max, B5 PWM min, B6 bù trớn mm */
+        uint16_t mm = can_get_u16_le(d+1);
+        if (!mm) return !d[3] && !d[4] && !d[5] && !d[6] && !d[7];
+        return mm>=10 && mm<=5000 && d[3]>=1 && d[3]<=4 && d[4]>=1 && d[4]<=100 &&
+               d[5]<=d[4] && d[6]<=100 && !d[7];
+    }
+    case 0x151: return d[1]<=4 && d[2]<=9;
     case 0x210: return d[0]<=2 && d[1]<=5 && d[2]<=11 && d[3]<16;
     case 0x300: case 0x310: {
         int a = can_get_i16_le(d);

@@ -2,10 +2,12 @@
 #include <math.h>
 #include <stdlib.h>
 #define PWM_LIMIT 100
+#define CRUISE_SYNC_GAIN 2.0f   /* cruise: cm/s tốc độ đặt bớt đi cho mỗi cm bánh đi trước */
 #define REVERSE_DWELL_MS 250U /* web Node 1 cho 300 ms o neutral truoc khi lui */
 static bool ready(const Ecu *e) {return e->route_id && e->routes[e->route_id-1].ready;}
 static void disarm(Ecu *e) {
     if (e->armed && e->mode==2 && e->route_id) e->routes[e->route_id-1]=(Route){0};
+    if (distance_active(&e->move)) distance_end(&e->move,DM_ABORTED,DMC_STOPPED);
     e->armed=false; e->speed=0; e->dir=0; e->manual_neutral=false;
     e->left=e->right=0; motion_reset(&e->motion);
 }
@@ -39,6 +41,7 @@ static int interlock(Ecu *e,uint32_t now) {
     if (e->aeb_latch) return WHY_AEB;
     if (e->bad_mb) return WHY_CMD;
     if (!e->mode && !fresh(e->manual_at,now,500)) return WHY_MANUAL;
+    if (!e->mode && distance_active(&e->move) && !ecu_encoder_ok(e,now)) return WHY_SENSOR;
     if (e->mode && (!calibration_ok(&e->cal) || !ecu_encoder_ok(e,now) ||
         !fresh(e->pitch_at,now,150) || e->pitch==-32768)) return WHY_SENSOR;
     if (e->mode==2 && (!fresh(e->yaw_at,now,150) || e->yaw==-32768)) return WHY_SENSOR;
@@ -46,6 +49,8 @@ static int interlock(Ecu *e,uint32_t now) {
     return 0;
 }
 static void fault(Ecu *e,int why) {
+    if (distance_active(&e->move))       /* báo đúng lý do cho web trước khi disarm */
+        distance_end(&e->move,DM_ABORTED,why==WHY_SENSOR ? DMC_NO_ENCODER : DMC_STOPPED);
     if (e->armed || why!=e->previous_fault) {
         e->permit=false;
         if(e->mode==1) e->cruise_on=false;
@@ -55,6 +60,7 @@ static void fault(Ecu *e,int why) {
 }
 static int capped(int x) {return x<0 ? 0 : (x>PWM_LIMIT ? PWM_LIMIT : x);}
 void ecu_tick(Ecu *e,uint32_t now) {
+    if (!ecu_encoder_ok(e,now) || e->wheels.speed[0]!=0 || e->wheels.speed[1]!=0) e->moving_at=now;
     for (int i=0;i<2;i++) route_expire(&e->routes[i],now);
     int why=interlock(e,now);
     if (why) {fault(e,why);return;}
@@ -62,7 +68,14 @@ void ecu_tick(Ecu *e,uint32_t now) {
     e->left=e->right=0;
     if (!e->armed) {e->state=ST_IDLE;e->reason=e->done?WHY_ZERO:WHY_STOP;return;}
     float target[2]={0,0};
-    if (!e->mode) {
+    bool straight=false;
+    if (!e->mode && distance_active(&e->move) && e->dir && e->speed)
+        distance_end(&e->move,DM_ABORTED,DMC_MANUAL);   /* người lái chạm cần lái: giao lại Manual */
+    if (!e->mode && distance_active(&e->move)) {
+        int pwm[2];
+        if (distance_step(&e->move,&e->wheels,now,pwm)==1) e->last_dir=0; /* đã đứng yên hẳn */
+        target[0]=pwm[0]; target[1]=pwm[1]; straight=!distance_pivot(&e->move);
+    } else if (!e->mode) {
         if (e->dir && e->speed) {
             /* Doi chieu chi hop le sau khi da giu lenh dung (neutral) du lau;
              * doi chieu truc tiep khong qua dung van bi khoa va phai ARM lai. */
@@ -81,7 +94,12 @@ void ecu_tick(Ecu *e,uint32_t now) {
         } else if (!e->neutral_at.seen) stamp(&e->neutral_at,now);
     } else if (e->mode==1) {
         if (!e->cruise_on || !e->cruise) {disarm(e);e->state=ST_IDLE;e->reason=WHY_ZERO;return;}
-        target[0]=target[1]=fminf(e->cruise,e->cal.max_speed);
+        /* Giữ tốc độ bằng PID encoder (+ bù dốc pitch IMU trong speed_pid); giữ thẳng bằng
+         * chênh quãng đường 2 bánh từ lúc ARM: bánh đi trước được đặt chậm lại. */
+        float v=fminf(e->cruise,e->cal.max_speed);
+        float split=(e->wheels.travel[0]-e->cruise_start[0])-(e->wheels.travel[1]-e->cruise_start[1]);
+        float corr=fmaxf(-0.5f*v,fminf(0.5f*v,CRUISE_SYNC_GAIN*split));
+        target[0]=v-corr; target[1]=v+corr; straight=true;
     } else {
         int result=route_targets(&e->motion,&e->cal,&e->routes[e->route_id-1],
                                  &e->wheels,e->yaw*0.1f,now,target);
@@ -89,8 +107,9 @@ void ecu_tick(Ecu *e,uint32_t now) {
         if (result>0) {e->done=true;disarm(e);e->state=ST_IDLE;e->reason=WHY_ZERO;return;}
     }
     bool pivot=target[0]*target[1]<0;
-    if (((pivot || target[1]>target[0]) && e->near[1].near) ||
-        ((pivot || target[0]>target[1]) && e->near[2].near)) {
+    /* Đi theo quãng đường là đi thẳng: chênh PWM nhỏ để giữ thẳng không phải là rẽ. */
+    if (((pivot || (!straight && target[1]>target[0])) && e->near[1].near) ||
+        ((pivot || (!straight && target[0]>target[1])) && e->near[2].near)) {
         e->aeb_latch=true;fault(e,WHY_AEB);return;
     }
     if (e->mode) {
@@ -121,6 +140,7 @@ void ecu_rx(Ecu *e,const Frame *f,uint8_t mb,uint32_t at,uint32_t now,Frame *ack
             bool next=!e->token_seen || d[1]!=e->token;
             disarm(e);
             if (next) {
+                distance_forget(&e->move);
                 e->token_seen=true; e->permit=true; e->token=d[1]; e->done=false;
                 e->cruise_on=false;
                 for (int i=0;i<2;i++) if(e->routes[i].staging) e->routes[i]=(Route){0};
@@ -130,6 +150,8 @@ void ecu_rx(Ecu *e,const Frame *f,uint8_t mb,uint32_t at,uint32_t now,Frame *ack
             if (now-at<=100 && !interlock(e,now) && (e->mode!=0 || e->manual_neutral) &&
                 (e->mode!=1 || (e->cruise && e->cruise_on)) && (e->mode!=2 || ready(e))) {
                 e->armed=true; e->last_dir=0; e->neutral_at.seen=false; // explicit stationary confirmation for new session
+                memcpy(e->cruise_start,e->wheels.travel,sizeof e->cruise_start);
+                motion_reset(&e->motion);
             }
         }
         break;
@@ -157,6 +179,21 @@ void ecu_rx(Ecu *e,const Frame *f,uint8_t mb,uint32_t at,uint32_t now,Frame *ack
             if (!e->cruise_on && e->armed) disarm(e);
         }
         break;
+    case 0x150:
+        if (!distance_take(&e->move,f)) break;            /* Gateway gửi lặp cùng lệnh */
+        if (!can_get_u16_le(d+1)) distance_end(&e->move,DM_ABORTED,DMC_CANCEL);
+        else if (distance_active(&e->move)) distance_end(&e->move,DM_ABORTED,DMC_BUSY);
+        else if (e->mode) distance_end(&e->move,DM_ABORTED,DMC_MODE);
+        else if (!e->armed) distance_end(&e->move,DM_ABORTED,DMC_NOT_ARMED);
+        else if (!ecu_encoder_ok(e,now)) distance_end(&e->move,DM_ABORTED,DMC_NO_ENCODER);
+        else if (e->dir && e->speed) distance_end(&e->move,DM_ABORTED,DMC_MANUAL);
+        else if (now-e->moving_at<DIST_STILL_MS) distance_end(&e->move,DM_ABORTED,DMC_NOT_STILL);
+        else {
+            distance_begin(&e->move,&e->wheels,now);
+            e->last_dir=d[3];
+            e->neutral_at.seen=false;   /* sau lệnh phải đứng yên lại đủ 250 ms mới cho đổi chiều tay */
+        }
+        break;
     case 0x250:
         memcpy(e->dist,d,3);stamp(&e->dist_at,at);
         for (int i=0;i<3;i++) update_near(&e->near[i],d[i]);
@@ -178,7 +215,8 @@ Frame ecu_status(const Ecu *e) {
 Frame ecu_odom(const Ecu *e) {
     Frame f={0x200,4,{0}};
     if (e->wheels.valid) {
-        float speed=(e->wheels.speed[0]+e->wheels.speed[1])*0.5f;
+        /* tốc độ lọc 200 ms: cửa sổ 20 ms chỉ phân giải ~25 cm/s nên số hiển thị nhảy bậc */
+        float speed=lroundf((e->wheels.speed_f[0]+e->wheels.speed_f[1])*0.5f);
         uint16_t v=(uint16_t)(int16_t)fmaxf(-32768,fminf(32767,speed));
         uint16_t cm=(uint16_t)fmodf(e->wheels.total_cm,65536.0f);
         f.data[0]=v&255; f.data[1]=v>>8; f.data[2]=cm&255; f.data[3]=cm>>8;

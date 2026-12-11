@@ -2,14 +2,16 @@
 #include "../PTM_CAN_Driver/ptmcan_driver.h"
 #include "../HAL/hal_timebase.h"
 #include "interrupt_manager.h"
-static const uint16_t ids[18]={0x020,0x050,0x100,0x120,0x130,0x140,0x030,0x250,0x701,
-    0x300,0x310,0,0x700,0x702,0x703,0x200,0x141,0x210};
-static const unsigned txmask=(1UL<<8)|(1UL<<15)|(1UL<<16)|(1UL<<17);
+// Chỉ số mảng = số MB. MB 11: RX 0x150 DISTANCE_CMD, MB 18: TX 0x151 DISTANCE_STATUS.
+#define MB_COUNT 19U
+static const uint16_t ids[MB_COUNT]={0x020,0x050,0x100,0x120,0x130,0x140,0x030,0x250,0x701,
+    0x300,0x310,0x150,0x700,0x702,0x703,0x200,0x141,0x210,0x151};
+static const unsigned txmask=(1UL<<8)|(1UL<<15)|(1UL<<16)|(1UL<<17)|(1UL<<18);
 static volatile CanEvent queue[64];
 static volatile uint8_t head,tail;
 static volatile bool overflow;
 static void on_rx(uint8_t instance,uint8_t mb,const ptmcan_msgbuff_t *msg) {
-    if(instance || mb>=18 || !msg) return;
+    if(instance || mb>=MB_COUNT || !msg) return;
     uint8_t next=(head+1U)%64U;
     // Any hardware/software drop can hide an event such as crash. Require local reset.
     if(next==tail || msg->rx_overrun || ids[mb]!=msg->msg_id) {overflow=true;return;}
@@ -22,7 +24,7 @@ bool can_port_start(void) {
     if(PTMCAN_Init(0,&cfg)!=STATUS_SUCCESS) return false;
     PTMCAN_RegisterRxCallback(0,on_rx);
     if(PTMCAN_Stop(0)!=STATUS_SUCCESS) return false;
-    for(int i=0;i<18;i++) {
+    for(unsigned i=0;i<MB_COUNT;i++) {
         if (!ids[i]) continue;
         status_t st=(txmask&(1UL<<i))?PTMCAN_ConfigTxMB(0,i):PTMCAN_ConfigRxMB(0,i,ids[i]);
         if(st!=STATUS_SUCCESS) return false;
@@ -46,7 +48,7 @@ bool can_port_fault(void) {
     return (esr&CAN_ESR1_BOFFINT_MASK) || ((esr&CAN_ESR1_FLTCONF_MASK)>>CAN_ESR1_FLTCONF_SHIFT)>=2;
 }
 int can_port_send(const Frame *f) {
-    unsigned mb=f->id==0x210?17:f->id==0x141?16:f->id==0x200?15:8;
+    unsigned mb=f->id==0x210?17:f->id==0x141?16:f->id==0x200?15:f->id==0x151?18:8;
     ptmcan_msgbuff_t msg={.msg_id=f->id,.data_len=f->len};
     memcpy(msg.data,f->data,f->len);
     status_t st=PTMCAN_Transmit(0,mb,&msg);
