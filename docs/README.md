@@ -15,6 +15,9 @@ Trọng tâm: tự viết Driver CAN mức thanh ghi (`PTM_CAN_Driver`) cho kh�
 
 ---
 
+## 0. Hình ảnh thực tế sản phẩm
+<img width="1124" height="1312" alt="image" src="https://github.com/user-attachments/assets/01a59c51-f7c1-4cd8-97b1-c46032081ae5" /><img width="984" height="876" alt="image" src="https://github.com/user-attachments/assets/d1b8eed7-44ed-4c22-9ba0-3a153626183d" /><img width="978" height="742" alt="image" src="https://github.com/user-attachments/assets/2c9d1a2c-0a77-4319-859d-0c35676864cb" />
+
 ## 1. Kiến trúc hệ thống
 
 ```
